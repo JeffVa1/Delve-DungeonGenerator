@@ -126,7 +126,7 @@ const POINT_LIGHT_SCALE = 26;
  * they inherit bevels, readable color contrast, biome tinting, and variation.
  */
 const FEATURE_MODEL_STANDARD = {
-  version: 2,
+  version: 3,
   boxBevel: 0.022,
   biomeTint: 0.3,
   accentTint: 0.07,
@@ -134,6 +134,75 @@ const FEATURE_MODEL_STANDARD = {
 } as const;
 
 type FeatureColorRole = "biome" | "accent" | "fixed";
+type ProceduralModelId = NonNullable<Tile["feature"]> | LightFeature;
+
+interface FeatureModelQualitySpec {
+  readableAs: string;
+  requiredParts: readonly string[];
+}
+
+/**
+ * Exhaustive semantic contract for the procedural model library. This is not
+ * descriptive metadata: createFeatureModel validates these named parts after
+ * every build so a future asset cannot silently regress into an unrelated or
+ * generic primitive.
+ */
+const FEATURE_MODEL_QUALITY = {
+  "stairs-up": { readableAs: "ascending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
+  "stairs-down": { readableAs: "descending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
+  ladder: { readableAs: "hooked rung ladder", requiredParts: ["ladder-rail", "ladder-rung", "ladder-hook"] },
+  hole: { readableAs: "broken floor opening", requiredParts: ["hole-disc", "hole-ring", "hole-rubble-0"] },
+  portal: { readableAs: "runed magical portal", requiredParts: ["portal-ring", "portal-disc", "portal-rune"] },
+  arch: { readableAs: "masonry archway", requiredParts: ["arch-pillar", "arch-curve", "arch-keystone"] },
+  door: { readableAs: "reinforced dungeon door", requiredParts: ["door-slab", "door-hinge", "door-knob"] },
+  altar: { readableAs: "ritual stone altar", requiredParts: ["altar-slab", "altar-rune", "altar-candle"] },
+  crystal: { readableAs: "crystal cluster", requiredParts: ["crystal-base", "crystal-0.65"] },
+  brazier: { readableAs: "raised fire brazier", requiredParts: ["brazier-leg", "brazier-bowl", "brazier-flame"] },
+  fountain: { readableAs: "tiered water fountain", requiredParts: ["fountain-base", "fountain-upper-bowl", "fountain-stream"] },
+  treasure: { readableAs: "reinforced treasure chest", requiredParts: ["chest-base", "chest-lid", "chest-lock"] },
+  pillar: { readableAs: "fluted stone pillar", requiredParts: ["pillar-base", "pillar-shaft", "pillar-flute"] },
+  bridge: { readableAs: "rope and plank bridge", requiredParts: ["bridge-plank", "bridge-post", "bridge-rope"] },
+  trap: { readableAs: "glowing rune trap", requiredParts: ["rune-field", "rune-ring", "rune-glyph"] },
+  "stone-table": { readableAs: "four-legged stone table", requiredParts: ["table-top", "table-leg", "table-inlay"] },
+  "wooden-bench": { readableAs: "wooden backed bench", requiredParts: ["bench-seat", "bench-back", "bench-brace"] },
+  throne: { readableAs: "ornate cushioned throne", requiredParts: ["throne-seat", "throne-back", "throne-crest"] },
+  bookcase: { readableAs: "filled wooden bookcase", requiredParts: ["bookcase-frame", "bookcase-shelf", "book"] },
+  cot: { readableAs: "made sleeping cot", requiredParts: ["cot-frame", "cot-mattress", "cot-pillow"] },
+  "coin-pile": { readableAs: "scattered coin hoard", requiredParts: ["coin", "coin-gem"] },
+  "weapon-rack": { readableAs: "rack of complete swords", requiredParts: ["weapon-rack", "weapon-blade", "weapon-handle"] },
+  reliquary: { readableAs: "framed glass reliquary", requiredParts: ["reliquary-base", "reliquary-case", "reliquary-gem"] },
+  "supply-crates": { readableAs: "braced supply crates", requiredParts: ["crate-large", "crate-small", "crate-brace"] },
+  "nature-shrine": { readableAs: "root-wrapped nature shrine", requiredParts: ["shrine-stone", "shrine-root", "shrine-offering"] },
+  "arcane-altar": { readableAs: "floating arcane altar", requiredParts: ["arcane-plinth", "arcane-rune", "arcane-focus"] },
+  "sacrificial-altar": { readableAs: "restrained sacrificial slab", requiredParts: ["sacrifice-slab", "restraint", "blood-channel"] },
+  "blood-pool": { readableAs: "irregular blood pool", requiredParts: ["blood-decal-pool", "blood-highlight"] },
+  "blood-trail": { readableAs: "smeared blood trail", requiredParts: ["blood-decal-trail", "blood-drop"] },
+  skeleton: { readableAs: "articulated humanoid skeleton", requiredParts: ["skeleton-skull", "skeleton-rib", "skeleton-spine", "skeleton-pelvis", "skeleton-femur"] },
+  corpse: { readableAs: "fallen armored humanoid", requiredParts: ["corpse-head", "corpse-torso", "corpse-arm", "corpse-leg", "corpse-boot"] },
+  "bone-pile": { readableAs: "heap of skulls and crossed bones", requiredParts: ["bone-pile-skull", "bone-pile-bone", "bone-pile-jaw"] },
+  "crystal-spire": { readableAs: "towering crystal spire", requiredParts: ["spire-base", "crystal-spire", "spire-shard"] },
+  geode: { readableAs: "split glowing geode", requiredParts: ["geode-shell", "geode-core", "geode-crystal"] },
+  "crystal-ring": { readableAs: "ring of crystal shards", requiredParts: ["ring-crystal-0", "ring-crystal-1", "ring-crystal-2"] },
+  banner: { readableAs: "heraldic hanging banner", requiredParts: ["banner-rod", "banner-cloth", "banner-emblem"] },
+  statue: { readableAs: "armed humanoid statue", requiredParts: ["statue-head", "statue-torso", "statue-arm", "statue-shield"] },
+  urns: { readableAs: "handled ceramic urns", requiredParts: ["urn-body", "urn-neck", "urn-handle"] },
+  mushrooms: { readableAs: "spotted mushroom patch", requiredParts: ["mushroom-stem", "mushroom-cap", "mushroom-spot"] },
+  "spike-trap": { readableAs: "retractable floor spikes", requiredParts: ["spike-trap-plate", "spike", "spike-socket"] },
+  "blade-trap": { readableAs: "floor-mounted saw blade trap", requiredParts: ["blade-slot", "saw-blade", "saw-tooth"] },
+  "pressure-plate": { readableAs: "hinged pressure plate", requiredParts: ["pressure-frame", "pressure-center", "pressure-hinge"] },
+  "acid-vent": { readableAs: "corroded acid vent", requiredParts: ["vent-base", "vent-nozzle", "acid-core"] },
+  "broken-pillar": { readableAs: "fractured pillar and rubble", requiredParts: ["broken-base", "broken-shaft", "pillar-rubble"] },
+  "carved-column": { readableAs: "gold-ringed carved column", requiredParts: ["carved-base", "carved-shaft", "carved-rune"] },
+  "crystal-pillar": { readableAs: "caged luminous crystal pillar", requiredParts: ["crystal-pillar-base", "crystal-pillar-core", "crystal-pillar-prong"] },
+  "bone-column": { readableAs: "skull-crowned bone column", requiredParts: ["column-bone", "bone-cap", "bone-skull-eye"] },
+  torch: { readableAs: "wrapped standing torch", requiredParts: ["torch-shaft", "torch-collar", "torch-flame"] },
+  campfire: { readableAs: "ringed log campfire", requiredParts: ["campfire-stone-0", "campfire-log", "campfire-flame-0.34"] },
+  "wall-sconce": { readableAs: "mounted wall sconce", requiredParts: ["sconce-backplate", "sconce-arm", "sconce-flame"] },
+  lantern: { readableAs: "framed glass lantern", requiredParts: ["lantern-frame", "lantern-glass", "lantern-core"] },
+  candelabra: { readableAs: "three-candle candelabra", requiredParts: ["candelabra-base", "candle", "candle-flame"] },
+  "magic-orb": { readableAs: "ringed arcane orb", requiredParts: ["orb-pedestal", "magic-orb", "orb-ring"] },
+  "crystal-lamp": { readableAs: "caged crystal lamp", requiredParts: ["crystal-lamp-base", "crystal-lamp-crystal", "crystal-lamp-cage"] },
+} as const satisfies Record<ProceduralModelId, FeatureModelQualitySpec>;
 
 const DEFAULT_GLOBAL_LIGHTING = {
   ambientIntensity: 2.35,
@@ -2080,6 +2149,7 @@ function createFeatureMaterials() {
     gold: standard(0xe0aa32, 0.3, 0.72),
     bone: standard(0xd1bf91, 0.8, 0.01),
     blood: standard(0x8f1025, 0.3, 0.01),
+    freshBlood: standard(0xd23a4d, 0.2, 0.01),
     cloth: standard(0x6c355c, 0.88, 0.01, "accent"),
     redCloth: standard(0x8b3044, 0.86, 0.01),
     blueCloth: standard(0x315b82, 0.86, 0.01),
@@ -2183,6 +2253,92 @@ function createFeatureModel(
     );
     object.name = key;
     return object;
+  };
+  const segment = (
+    key: string,
+    start: [number, number, number],
+    end: [number, number, number],
+    radius: number,
+    material: THREE.Material,
+    radialSegments = 10,
+  ) => {
+    const startVector = new THREE.Vector3(...start);
+    const endVector = new THREE.Vector3(...end);
+    const direction = endVector.clone().sub(startVector);
+    const length = direction.length();
+    const geometryKey = `feature-segment:${radius.toFixed(3)}:${length.toFixed(3)}:${radialSegments}`;
+    const object = mesh(
+      geometryKey,
+      () => new THREE.CylinderGeometry(radius * 0.88, radius, length, radialSegments),
+      material,
+      startVector.clone().add(endVector).multiplyScalar(0.5).toArray() as [number, number, number],
+    );
+    object.name = key;
+    object.quaternion.setFromUnitVectors(UP, direction.normalize());
+    return object;
+  };
+  const addSkull = (
+    prefix: string,
+    position: [number, number, number],
+    scale = 1,
+  ) => {
+    const [x, y, z] = position;
+    mesh(
+      `${prefix}-skull`,
+      () => new THREE.SphereGeometry(0.12, 16, 12),
+      m.bone,
+      [x, y, z],
+      [0, 0, 0],
+      [scale, scale * 0.86, scale * 0.82],
+    );
+    for (const eyeZ of [-0.045, 0.045]) {
+      mesh(
+        `${prefix}-eye-socket`,
+        () => new THREE.SphereGeometry(0.028, 9, 7),
+        m.black,
+        [x + 0.046 * scale, y + 0.073 * scale, z + eyeZ * scale],
+        [0, 0, 0],
+        [scale, scale * 0.45, scale],
+      );
+    }
+    box(
+      `${prefix}-jaw`,
+      [0.09 * scale, 0.045 * scale, 0.1 * scale],
+      m.bone,
+      [x + 0.07 * scale, y - 0.055 * scale, z],
+    );
+  };
+  const addUrn = (
+    position: [number, number, number],
+    scale: number,
+    rotation: number,
+  ) => {
+    const [x, y, z] = position;
+    const body = mesh(
+      "urn-lathe-geometry",
+      () =>
+        new THREE.LatheGeometry(
+          [
+            new THREE.Vector2(0.08, 0),
+            new THREE.Vector2(0.15, 0.035),
+            new THREE.Vector2(0.19, 0.14),
+            new THREE.Vector2(0.18, 0.25),
+            new THREE.Vector2(0.125, 0.34),
+            new THREE.Vector2(0.09, 0.39),
+          ],
+          18,
+        ),
+      m.ceramic,
+      [x, y, z],
+      [0, rotation, 0],
+      [scale, scale, scale],
+    );
+    body.name = "urn-body";
+    mesh("urn-neck", () => new THREE.CylinderGeometry(0.09, 0.105, 0.1, 16), m.ceramic, [x, y + 0.42 * scale, z], [0, rotation, 0], [scale, scale, scale]);
+    mesh("urn-rim", () => new THREE.TorusGeometry(0.1, 0.022, 8, 18), m.gold, [x, y + 0.47 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
+    for (const handleZ of [-1, 1]) {
+      mesh("urn-handle", () => new THREE.TorusGeometry(0.09, 0.018, 8, 16, Math.PI), m.bronze, [x, y + 0.34 * scale, z + handleZ * 0.12 * scale], [0, handleZ > 0 ? 0 : Math.PI, Math.PI / 2], [scale, scale, scale]);
+    }
   };
 
   if (feature === "stairs-up" || feature === "stairs-down") {
@@ -2415,25 +2571,63 @@ function createFeatureModel(
     mesh(`blood-decal-${trail ? "trail" : "pool"}`, () => new THREE.CircleGeometry(trail ? 0.28 : 0.42, 24), m.blood, [0, 0.018, 0], [-Math.PI / 2, 0, trail ? 0.4 : 0], [trail ? 1.7 : 1, trail ? 0.5 : 0.82, 1]);
     if (trail) {
       for (const offset of [-0.32, 0.32]) mesh("blood-drop", () => new THREE.CircleGeometry(0.08, 12), m.blood, [offset, 0.019, offset * 0.35], [-Math.PI / 2, 0, 0]);
+      mesh("blood-smear-highlight", () => new THREE.CircleGeometry(0.16, 16), m.freshBlood, [-0.05, 0.021, 0.01], [-Math.PI / 2, 0, 0.2], [1.55, 0.24, 1]);
+    } else {
+      mesh("blood-highlight", () => new THREE.CircleGeometry(0.24, 18), m.freshBlood, [-0.08, 0.021, -0.04], [-Math.PI / 2, 0, 0], [1.15, 0.62, 1]);
+      for (const [x, z, scale] of [[-0.36, 0.2, 0.6], [0.32, -0.25, 0.45], [0.38, 0.17, 0.3]] as const) {
+        mesh("blood-pool-drop", () => new THREE.CircleGeometry(0.08, 12), scale > 0.5 ? m.freshBlood : m.blood, [x, 0.02, z], [-Math.PI / 2, 0, 0], [scale, scale * 0.7, 1]);
+      }
     }
-  } else if (feature === "skeleton" || feature === "corpse" || feature === "bone-pile") {
-    const corpse = feature === "corpse";
-    const pile = feature === "bone-pile";
-    mesh(`skull-${pile ? "pile" : "body"}`, () => new THREE.SphereGeometry(pile ? 0.13 : 0.11, 12, 9), m.bone, [pile ? -0.12 : -0.28, pile ? 0.12 : 0.08, pile ? 0.06 : 0]);
-    if (!pile) {
-      for (const z of [-0.055, 0.055]) mesh("skull-eye", () => new THREE.SphereGeometry(0.026, 8, 6), m.black, [-0.36, 0.1, z]);
-      box("jaw", [0.09, 0.04, 0.1], m.bone, [-0.25, 0.045, 0]);
+  } else if (feature === "skeleton") {
+    addSkull("skeleton", [-0.36, 0.14, 0], 1);
+    segment("skeleton-spine", [-0.23, 0.095, 0], [0.18, 0.095, 0], 0.024, m.bone, 10);
+    segment("skeleton-clavicle", [-0.17, 0.1, -0.16], [-0.17, 0.1, 0.16], 0.022, m.bone, 10);
+    for (const [ribX, ribScale] of [[-0.13, 1], [-0.05, 0.92], [0.03, 0.82], [0.11, 0.7]] as const) {
+      mesh("skeleton-rib", () => new THREE.TorusGeometry(0.13, 0.018, 8, 18), m.bone, [ribX, 0.105, 0], [Math.PI / 2, 0, 0], [0.48, 1, ribScale]);
     }
-    const boneCount = pile ? 8 : 5;
-    for (let bone = 0; bone < boneCount; bone += 1) {
-      const angle = bone * 1.31;
-      mesh(`long-bone-${pile ? "pile" : "body"}`, () => new THREE.CylinderGeometry(0.026, 0.034, pile ? 0.34 : 0.42, 9), m.bone, [Math.sin(angle) * (pile ? 0.22 : 0.16), 0.07 + (bone % 2) * 0.03, Math.cos(angle) * 0.2], [Math.PI / 2, angle, 0]);
+    mesh("skeleton-pelvis", () => new THREE.TorusGeometry(0.13, 0.032, 9, 20, Math.PI), m.bone, [0.22, 0.1, 0], [Math.PI / 2, 0, Math.PI / 2], [0.9, 1, 1.15]);
+    for (const side of [-1, 1]) {
+      const shoulder: [number, number, number] = [-0.16, 0.09, side * 0.15];
+      const elbow: [number, number, number] = [0.01, 0.07, side * 0.28];
+      const hand: [number, number, number] = [0.2, 0.055, side * 0.33];
+      segment("skeleton-humerus", shoulder, elbow, 0.025, m.bone, 10);
+      segment("skeleton-radius", elbow, hand, 0.02, m.bone, 9);
+      mesh("skeleton-elbow", () => new THREE.SphereGeometry(0.037, 10, 7), m.bone, elbow);
+      for (const fingerOffset of [-0.025, 0, 0.025]) {
+        segment("skeleton-finger", hand, [hand[0] + 0.07, hand[1], hand[2] + fingerOffset], 0.008, m.bone, 7);
+      }
+      const hip: [number, number, number] = [0.22, 0.085, side * 0.075];
+      const knee: [number, number, number] = [0.44, 0.07, side * 0.13];
+      const ankle: [number, number, number] = [0.66, 0.055, side * 0.15];
+      segment("skeleton-femur", hip, knee, 0.032, m.bone, 11);
+      segment("skeleton-tibia", knee, ankle, 0.025, m.bone, 10);
+      mesh("skeleton-knee", () => new THREE.SphereGeometry(0.042, 10, 7), m.bone, knee);
+      box("skeleton-foot", [0.16, 0.035, 0.07], m.bone, [0.73, 0.045, side * 0.15]);
     }
-    if (corpse) {
-      box("corpse-torso", [0.3, 0.12, 0.55], m.cloth, [0.08, 0.12, 0]);
-      box("corpse-armor", [0.32, 0.08, 0.32], m.metal, [0.08, 0.2, 0.04]);
-      mesh("corpse-head", () => new THREE.SphereGeometry(0.1, 12, 8), m.bone, [-0.26, 0.13, 0]);
-      for (const z of [-0.13, 0.13]) box("corpse-boot", [0.18, 0.12, 0.13], m.leather, [0.4, 0.1, z]);
+  } else if (feature === "corpse") {
+    mesh("corpse-head", () => new THREE.SphereGeometry(0.11, 16, 11), m.bone, [-0.35, 0.14, 0], [0, 0, 0], [1, 0.92, 0.9]);
+    mesh("corpse-helmet", () => new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), m.metal, [-0.35, 0.17, 0], [0, 0, 0], [1, 0.75, 1]);
+    box("corpse-torso", [0.4, 0.15, 0.34], m.redCloth, [-0.08, 0.12, 0]);
+    box("corpse-armor", [0.3, 0.075, 0.3], m.metal, [-0.11, 0.22, 0]);
+    box("corpse-belt", [0.08, 0.1, 0.36], m.leather, [0.15, 0.13, 0]);
+    for (const side of [-1, 1]) {
+      segment("corpse-arm", [-0.2, 0.11, side * 0.17], [0.07, 0.075, side * 0.31], 0.055, m.redCloth, 12);
+      mesh("corpse-gauntlet", () => new THREE.SphereGeometry(0.065, 10, 8), m.metal, [0.1, 0.07, side * 0.33]);
+      segment("corpse-leg", [0.15, 0.1, side * 0.1], [0.48, 0.075, side * 0.14], 0.07, m.leather, 12);
+      box("corpse-boot", [0.22, 0.11, 0.12], m.darkWood, [0.58, 0.07, side * 0.14]);
+    }
+    box("corpse-sword", [0.52, 0.035, 0.05], m.metal, [0.16, 0.05, -0.34], [0, 0.28, 0]);
+    box("corpse-sword-grip", [0.13, 0.05, 0.045], m.leather, [-0.14, 0.05, -0.43], [0, 0.28, 0]);
+  } else if (feature === "bone-pile") {
+    addSkull("bone-pile", [-0.14, 0.16, 0.06], 1.05);
+    addSkull("bone-pile", [0.16, 0.13, -0.08], 0.82);
+    for (let bone = 0; bone < 10; bone += 1) {
+      const angle = bone * 1.17;
+      const centerX = Math.sin(angle) * 0.14;
+      const centerZ = Math.cos(angle) * 0.17;
+      const dx = Math.cos(angle) * 0.18;
+      const dz = Math.sin(angle) * 0.18;
+      segment("bone-pile-bone", [centerX - dx, 0.055 + (bone % 3) * 0.025, centerZ - dz], [centerX + dx, 0.055 + (bone % 3) * 0.025, centerZ + dz], 0.026, m.bone, 9);
     }
   } else if (feature === "crystal") {
     mesh("crystal-base", () => new THREE.CylinderGeometry(0.32, 0.38, 0.1, 9), m.darkStone, [0, 0.05, 0]);
@@ -2785,19 +2979,29 @@ function createFeatureModel(
     mesh("banner-emblem", () => new THREE.CircleGeometry(0.16, 18), m.gold, [0, 0.5, -0.025]);
     mesh("banner-emblem-cutout", () => new THREE.TorusGeometry(0.075, 0.018, 8, 18), m.redCloth, [0, 0.5, -0.035]);
   } else if (feature === "statue") {
-    mesh("statue-base", () => new THREE.CylinderGeometry(0.32, 0.38, 0.18, 10), m.darkStone, [0, 0.09, 0]);
-    box("statue-body", [0.3, 0.55, 0.24], m.stone, [0, 0.45, 0]);
-    mesh("statue-head", () => new THREE.SphereGeometry(0.16, 10, 8), m.paleStone, [0, 0.82, 0]);
-    for (const x of [-0.2, 0.2]) mesh("statue-arm", () => new THREE.CylinderGeometry(0.055, 0.07, 0.48, 8), m.stone, [x, 0.51, 0], [0, 0, x]);
-    mesh("statue-helmet", () => new THREE.ConeGeometry(0.19, 0.24, 8), m.bronze, [0, 1.0, 0]);
-    mesh("statue-shield", () => new THREE.CylinderGeometry(0.25, 0.25, 0.055, 12), m.bronze, [-0.27, 0.52, -0.05], [Math.PI / 2, 0, 0]);
-    box("statue-sword", [0.055, 0.72, 0.055], m.metal, [0.29, 0.42, 0], [0, 0, -0.14]);
-  } else if (feature === "urns") {
-    for (const [x, z, scale] of [[-0.24, 0.05, 1], [0.14, -0.14, 0.78], [0.25, 0.2, 0.62]] as const) {
-      mesh("urn", () => new THREE.CylinderGeometry(0.12, 0.18, 0.38, 14), m.ceramic, [x, 0.19 * scale, z], [0, x, 0], [scale, scale, scale]);
-      mesh("urn-rim", () => new THREE.TorusGeometry(0.12, 0.025, 6, 12), m.gold, [x, 0.38 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
-      mesh("urn-band", () => new THREE.TorusGeometry(0.15, 0.016, 7, 16), m.bronze, [x, 0.24 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
+    mesh("statue-base", () => new THREE.CylinderGeometry(0.34, 0.4, 0.18, 14), m.darkStone, [0, 0.09, 0]);
+    box("statue-pedestal", [0.48, 0.16, 0.42], m.stone, [0, 0.23, 0]);
+    box("statue-pelvis", [0.3, 0.16, 0.22], m.paleStone, [0, 0.4, 0]);
+    mesh("statue-torso", () => new THREE.CylinderGeometry(0.17, 0.22, 0.36, 10), m.stone, [0, 0.62, 0], [0, 0, 0], [1, 1, 0.78]);
+    mesh("statue-chestplate", () => new THREE.CylinderGeometry(0.185, 0.21, 0.2, 10, 1, false, 0, Math.PI), m.bronze, [0, 0.66, -0.02], [0, Math.PI / 2, 0]);
+    mesh("statue-head", () => new THREE.SphereGeometry(0.14, 16, 11), m.paleStone, [0, 0.9, 0], [0, 0, 0], [0.86, 1.05, 0.88]);
+    mesh("statue-nose", () => new THREE.ConeGeometry(0.03, 0.1, 5), m.paleStone, [0, 0.91, -0.12], [Math.PI / 2, 0, 0]);
+    mesh("statue-helmet", () => new THREE.SphereGeometry(0.155, 14, 9, 0, Math.PI * 2, 0, Math.PI / 2), m.bronze, [0, 0.96, 0]);
+    mesh("statue-plume", () => new THREE.ConeGeometry(0.065, 0.28, 6), m.redCloth, [0, 1.16, 0]);
+    for (const side of [-1, 1]) {
+      segment("statue-leg", [side * 0.09, 0.41, 0], [side * 0.12, 0.21, 0], 0.065, m.stone, 12);
+      box("statue-foot", [0.15, 0.08, 0.23], m.paleStone, [side * 0.12, 0.23, -0.06]);
+      segment("statue-arm", [side * 0.19, 0.73, 0], [side * 0.28, 0.52, -0.01], 0.058, m.stone, 12);
+      segment("statue-forearm", [side * 0.28, 0.52, -0.01], [side * 0.23, 0.36, -0.05], 0.05, m.paleStone, 11);
     }
+    mesh("statue-shield", () => new THREE.CylinderGeometry(0.25, 0.25, 0.055, 16), m.bronze, [-0.3, 0.55, -0.08], [Math.PI / 2, 0, 0], [0.84, 1, 1.14]);
+    mesh("statue-shield-boss", () => new THREE.SphereGeometry(0.075, 12, 8), m.gold, [-0.3, 0.55, -0.12], [0, 0, 0], [1, 0.5, 1]);
+    box("statue-sword", [0.055, 0.65, 0.045], m.metal, [0.24, 0.36, -0.08], [0, 0, -0.13]);
+    box("statue-sword-guard", [0.2, 0.05, 0.055], m.gold, [0.28, 0.52, -0.08], [0, 0, -0.13]);
+  } else if (feature === "urns") {
+    addUrn([-0.24, 0.02, 0.05], 1, -0.18);
+    addUrn([0.14, 0.02, -0.14], 0.78, 0.24);
+    addUrn([0.25, 0.02, 0.2], 0.62, -0.32);
   } else if (feature === "mushrooms") {
     for (const [x, z, size] of [[-0.22, 0.12, 0.8], [0.02, -0.12, 1.15], [0.24, 0.16, 0.65], [-0.05, 0.24, 0.55]] as const) {
       mesh("mushroom-stem", () => new THREE.CylinderGeometry(0.04, 0.065, 0.3, 8), m.paleStone, [x, 0.15 * size, z], [0, 0, 0], [size, size, size]);
@@ -2880,28 +3084,44 @@ function createFeatureModel(
       mesh("bridge-rope", () => new THREE.CylinderGeometry(0.018, 0.018, 0.82, 8), m.leather, [x, 0.3, 0], [Math.PI / 2, 0, 0]);
     }
   } else if (feature === "trap") {
-    box("trap-plate", [0.72, 0.035, 0.72], m.darkStone, [0, 0.025, 0]);
-    for (const [x, z] of [
-      [-0.22, -0.22], [0, -0.22], [0.22, -0.22],
-      [-0.22, 0], [0, 0], [0.22, 0],
-      [-0.22, 0.22], [0, 0.22], [0.22, 0.22],
-    ] as const) {
-      mesh(
-        "trap-spike",
-        () => new THREE.ConeGeometry(0.045, 0.24, 6),
-        m.metal,
-        [x, 0.15, z],
-      );
+    mesh("rune-base", () => new THREE.CylinderGeometry(0.39, 0.43, 0.055, 28), m.darkStone, [0, 0.03, 0]);
+    const runeSurface = m.violetGlow.clone();
+    runeSurface.transparent = true;
+    runeSurface.opacity = 0.34;
+    runeSurface.depthWrite = false;
+    mesh("rune-field", () => new THREE.CircleGeometry(0.35, 32), runeSurface, [0, 0.064, 0], [-Math.PI / 2, 0, 0]);
+    for (const radius of [0.18, 0.32]) {
+      mesh(`rune-ring-${radius}`, () => new THREE.TorusGeometry(radius, 0.018, 8, 32), radius > 0.2 ? m.violetGlow : m.cyanGlow, [0, 0.075, 0], [Math.PI / 2, 0, 0]).name = "rune-ring";
     }
+    for (const angle of [0, Math.PI / 3, Math.PI * 2 / 3]) {
+      box("rune-glyph", [0.035, 0.018, 0.55], angle === 0 ? m.cyanGlow : m.violetGlow, [0, 0.078, 0], [0, angle, 0]);
+    }
+    mesh("rune-core", () => new THREE.OctahedronGeometry(0.095, 0), m.cyanGlow, [0, 0.13, 0], [0, Math.PI / 4, 0], [1, 0.45, 1]);
+    for (let rune = 0; rune < 8; rune += 1) {
+      const angle = (rune / 8) * Math.PI * 2;
+      mesh("rune-marker", () => new THREE.DodecahedronGeometry(0.045, 0), rune % 2 ? m.paleStone : m.bronze, [Math.sin(angle) * 0.4, 0.075, Math.cos(angle) * 0.4], [0, angle, 0]);
+    }
+    group.userData.glow = { color: 0x916fff, intensity: 1.45, distance: 3.6 };
   } else if (feature === "spike-trap") {
-    box("spike-trap-plate", [0.8, 0.04, 0.8], m.metal, [0, 0.025, 0]);
-    for (const x of [-0.25, 0, 0.25]) for (const z of [-0.25, 0, 0.25]) mesh("spike", () => new THREE.ConeGeometry(0.055, 0.34, 6), m.metal, [x, 0.19, z]);
-  } else if (feature === "blade-trap") {
-    box("blade-slot", [0.82, 0.05, 0.22], m.darkStone, [0, 0.03, 0]);
-    for (const x of [-0.24, 0.24]) {
-      mesh("blade", () => new THREE.BoxGeometry(0.06, 0.32, 0.55), m.metal, [x, 0.18, 0], [0, 0, x]);
-      mesh("blade-tip", () => new THREE.ConeGeometry(0.08, 0.22, 4), m.metal, [x, 0.39, 0], [0, 0, x]);
+    box("spike-trap-plate", [0.82, 0.045, 0.82], m.darkStone, [0, 0.025, 0]);
+    for (const x of [-0.25, 0, 0.25]) {
+      for (const z of [-0.25, 0, 0.25]) {
+        mesh("spike-socket", () => new THREE.CylinderGeometry(0.075, 0.085, 0.035, 12), m.rust, [x, 0.065, z]);
+        mesh("spike", () => new THREE.ConeGeometry(0.052, 0.36, 8), m.metal, [x, 0.245, z]);
+      }
     }
+    for (const axis of [0, Math.PI / 2]) box("spike-trap-brace", [0.72, 0.025, 0.045], m.bronze, [0, 0.06, 0], [0, axis, 0]);
+  } else if (feature === "blade-trap") {
+    box("blade-slot", [0.82, 0.055, 0.44], m.darkStone, [0, 0.03, 0]);
+    mesh("saw-blade", () => new THREE.CylinderGeometry(0.28, 0.28, 0.045, 24), m.metal, [0, 0.12, 0]);
+    mesh("saw-hub", () => new THREE.CylinderGeometry(0.075, 0.09, 0.075, 14), m.bronze, [0, 0.16, 0]);
+    for (let tooth = 0; tooth < 16; tooth += 1) {
+      const angle = (tooth / 16) * Math.PI * 2;
+      const direction = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+      const toothMesh = mesh("saw-tooth", () => new THREE.ConeGeometry(0.035, 0.13, 4), m.metal, [direction.x * 0.32, 0.13, direction.z * 0.32], [0, 0, 0]);
+      toothMesh.quaternion.setFromUnitVectors(UP, direction);
+    }
+    for (const x of [-0.33, 0.33]) mesh("saw-gear", () => new THREE.CylinderGeometry(0.095, 0.095, 0.035, 12), m.rust, [x, 0.09, 0]);
   } else if (feature === "pressure-plate") {
     box("pressure-frame", [0.78, 0.04, 0.78], m.darkStone, [0, 0.02, 0]);
     box("pressure-center", [0.58, 0.055, 0.58], m.stone, [0, 0.055, 0]);
@@ -2913,8 +3133,60 @@ function createFeatureModel(
     group.userData.glow = { color: 0x7de35f, intensity: 0.9, distance: 2.8 };
   }
 
+  const quality = FEATURE_MODEL_QUALITY[feature];
+  const missingParts = quality.requiredParts.filter(
+    (part) => group.getObjectByName(part) === undefined,
+  );
+  if (missingParts.length > 0) {
+    throw new Error(
+      `Procedural model ${feature} does not satisfy v${FEATURE_MODEL_STANDARD.version}: missing ${missingParts.join(", ")}`,
+    );
+  }
+  group.userData.modelStandard = FEATURE_MODEL_STANDARD.version;
+  group.userData.readableAs = quality.readableAs;
   applyFeatureVariation(group, appearance, fallbackBiome, index);
   return group;
+}
+
+export function auditProceduralModelLibrary() {
+  const context: FeatureBuildContext = {
+    materials: createFeatureMaterials(),
+    geometries: new Map<string, THREE.BufferGeometry>(),
+    animations: [],
+    lightCount: 0,
+  };
+  const root = new THREE.Group();
+  const results = (Object.keys(FEATURE_MODEL_QUALITY) as ProceduralModelId[]).map(
+    (modelId, modelIndex) => {
+      const model = createFeatureModel(modelId, context, modelIndex, undefined, "stone");
+      root.add(model);
+      let meshCount = 0;
+      const materialColors = new Set<number>();
+      model.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        meshCount += 1;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          if (material instanceof THREE.MeshStandardMaterial) {
+            materialColors.add(material.color.getHex());
+          }
+        }
+      });
+      if (meshCount < FEATURE_MODEL_QUALITY[modelId].requiredParts.length) {
+        throw new Error(`Procedural model ${modelId} does not contain enough modeled parts`);
+      }
+      return {
+        id: modelId,
+        readableAs: FEATURE_MODEL_QUALITY[modelId].readableAs,
+        meshCount,
+        distinctMaterialColors: materialColors.size,
+      };
+    },
+  );
+  root.userData.ownedMaterials = Object.values(context.materials);
+  root.userData.ownedGeometries = [...context.geometries.values()];
+  disposeObjectTree(root);
+  return results;
 }
 
 function applyFeatureVariation(

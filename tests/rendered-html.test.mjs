@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
+import react from "@vitejs/plugin-react";
+import { createServer } from "vite";
 
 async function render() {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
@@ -85,7 +88,7 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /state\.floorAtlas/);
   assert.match(viewport, /tile\.floorStyle/);
   assert.match(viewport, /FEATURE_MODEL_STANDARD/);
-  assert.match(viewport, /version:\s*2/);
+  assert.match(viewport, /version:\s*3/);
   assert.match(viewport, /type FeatureColorRole = "biome" \| "accent" \| "fixed"/);
   assert.match(viewport, /function createFeatureBoxGeometry/);
   assert.match(viewport, /featureColorRole/);
@@ -144,4 +147,38 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Select \$\{biome\.label\} biome/);
   assert.match(editorCatalog, /BIOME_ART_BY_ID/);
   assert.match(editorCatalog, /satisfies Record<BiomeId/);
+});
+
+test("every procedural model satisfies the semantic quality contract", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const viewport = await server.ssrLoadModule(
+      "/components/DungeonViewport3D.tsx",
+    );
+    const models = viewport.auditProceduralModelLibrary();
+    assert.ok(models.length >= 54, "the complete current model catalog should be audited");
+    assert.equal(new Set(models.map((model) => model.id)).size, models.length);
+    for (const model of models) {
+      assert.ok(
+        model.meshCount >= 3,
+        `${model.id} should contain at least three recognizable modeled parts`,
+      );
+      assert.ok(
+        model.distinctMaterialColors >= 2,
+        `${model.id} should use at least two readable material colors`,
+      );
+      assert.ok(model.readableAs.length > 4, `${model.id} should declare its silhouette`);
+    }
+  } finally {
+    await server.close();
+  }
 });
