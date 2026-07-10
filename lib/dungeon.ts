@@ -5,7 +5,70 @@ export type BiomeId =
   | "crystal"
   | "lava"
   | "swamp"
-  | "ice";
+  | "ice"
+  | "keep"
+  | "fey"
+  | "blight";
+
+export type SurfaceStyleId =
+  | "limestone"
+  | "sandstone"
+  | "slate"
+  | "marble"
+  | "rough-rock"
+  | "castle-stone"
+  | "wood-planks"
+  | "metal-grate"
+  | "earth"
+  | "star-mosaic"
+  | "mushroom-stone"
+  | "bloodstone"
+  | "carved-tile"
+  | "worn-flagstone"
+  | "bone-stone"
+  | "crimson-organic";
+
+export type FeatureId =
+  | "altar"
+  | "crystal"
+  | "brazier"
+  | "fountain"
+  | "treasure"
+  | "pillar"
+  | "bridge"
+  | "trap"
+  | "stone-table"
+  | "wooden-bench"
+  | "throne"
+  | "bookcase"
+  | "cot"
+  | "coin-pile"
+  | "weapon-rack"
+  | "reliquary"
+  | "supply-crates"
+  | "nature-shrine"
+  | "arcane-altar"
+  | "sacrificial-altar"
+  | "blood-pool"
+  | "blood-trail"
+  | "skeleton"
+  | "corpse"
+  | "bone-pile"
+  | "crystal-spire"
+  | "geode"
+  | "crystal-ring"
+  | "banner"
+  | "statue"
+  | "urns"
+  | "mushrooms"
+  | "spike-trap"
+  | "blade-trap"
+  | "pressure-plate"
+  | "acid-vent"
+  | "broken-pillar"
+  | "carved-column"
+  | "crystal-pillar"
+  | "bone-column";
 
 export type TileKind = "void" | "floor" | "water" | "lava";
 
@@ -49,23 +112,31 @@ export interface TileDoorConfig {
   orientation: "auto" | "north-south" | "east-west";
 }
 
+export interface TileFeatureConfig {
+  biome: BiomeId;
+  hue: number;
+  saturation: number;
+  variation: number;
+  variant: number;
+}
+
 export interface Tile {
   kind: TileKind;
   biome: BiomeId;
+  wallBiome?: BiomeId;
+  floorStyle?: SurfaceStyleId;
+  wallStyle?: SurfaceStyleId;
+  floorVariant?: number;
+  wallVariant?: number;
   elevation: number;
   roomId?: string;
   feature?:
     | ConnectorKind
     | "door"
-    | "altar"
-    | "crystal"
-    | "brazier"
-    | "fountain"
-    | "treasure"
-    | "pillar"
-    | "bridge"
-    | "trap";
+    | FeatureId;
+  featureConfig?: TileFeatureConfig;
   lightFixture?: LightFeature;
+  lightFeatureConfig?: TileFeatureConfig;
   light?: TileLightConfig;
   liquid?: TileLiquidConfig;
   door?: TileDoorConfig;
@@ -130,6 +201,9 @@ export const BIOMES = [
   { id: "lava", label: "Ember Rift", color: "#e66a45" },
   { id: "swamp", label: "Sunken Mire", color: "#71815a" },
   { id: "ice", label: "Glacial Vault", color: "#9adbea" },
+  { id: "keep", label: "Old Keep", color: "#b5aa91" },
+  { id: "fey", label: "Feylight Warren", color: "#f08ee8" },
+  { id: "blight", label: "Crimson Blight", color: "#9d2339" },
 ] as const satisfies ReadonlyArray<{
   id: BiomeId;
   label: string;
@@ -161,9 +235,34 @@ const BIOME_PALETTES: Record<BiomeId, readonly BiomeId[]> = {
   lava: ["lava", "cavern", "stone"],
   swamp: ["swamp", "moss", "cavern"],
   ice: ["ice", "crystal", "stone"],
+  keep: ["keep", "stone", "moss"],
+  fey: ["fey", "crystal", "moss"],
+  blight: ["blight", "lava", "cavern"],
 };
 
-const ROOM_FEATURES: NonNullable<Tile["feature"]>[] = [
+const BIOME_SURFACE_STYLES: Record<BiomeId, readonly SurfaceStyleId[]> = {
+  stone: ["castle-stone", "limestone", "worn-flagstone"],
+  cavern: ["rough-rock", "slate", "earth"],
+  moss: ["worn-flagstone", "castle-stone", "earth"],
+  crystal: ["slate", "marble", "star-mosaic"],
+  lava: ["bloodstone", "rough-rock", "slate"],
+  swamp: ["earth", "worn-flagstone", "wood-planks"],
+  ice: ["marble", "limestone", "slate"],
+  keep: ["limestone", "castle-stone", "wood-planks"],
+  fey: ["star-mosaic", "mushroom-stone", "marble"],
+  blight: ["crimson-organic", "bone-stone", "bloodstone"],
+};
+
+function generatedSurfaceStyle(
+  biome: BiomeId,
+  random: Random,
+  alternateChance = 0.24,
+) {
+  const styles = BIOME_SURFACE_STYLES[biome];
+  return random() < alternateChance ? pick(styles, random) : styles[0];
+}
+
+const ROOM_FEATURES: FeatureId[] = [
   "altar",
   "crystal",
   "brazier",
@@ -171,6 +270,11 @@ const ROOM_FEATURES: NonNullable<Tile["feature"]>[] = [
   "treasure",
   "pillar",
   "trap",
+  "stone-table",
+  "coin-pile",
+  "skeleton",
+  "banner",
+  "broken-pillar",
 ];
 
 export function tileIndex(x: number, y: number, width: number): number {
@@ -253,6 +357,11 @@ export function stampRoom(
         ...current,
         kind: "floor",
         biome,
+        wallBiome: biome,
+        floorStyle: BIOME_SURFACE_STYLES[biome][0],
+        wallStyle: BIOME_SURFACE_STYLES[biome][0],
+        floorVariant: index % 17,
+        wallVariant: (index * 7) % 19,
         elevation: current.kind === "void" ? 0 : current.elevation,
         roomId: id,
         connected: true,
@@ -302,6 +411,7 @@ function generateFloor(
   const tiles: Tile[] = Array.from({ length: width * height }, (): Tile => ({
     kind: "void",
     biome: options.primaryBiome,
+    wallBiome: options.primaryBiome,
     elevation: 0,
     connected: true,
   }));
@@ -489,6 +599,11 @@ function carveRoom(
       tiles[tileIndex(x, y, width)] = {
         kind: "floor",
         biome: room.biome,
+        wallBiome: room.biome,
+        floorStyle: generatedSurfaceStyle(room.biome, random),
+        wallStyle: generatedSurfaceStyle(room.biome, random, 0.18),
+        floorVariant: randomInt(random, 0, 31),
+        wallVariant: randomInt(random, 0, 31),
         elevation: elevation + variation,
         roomId: room.id,
         connected: true,
@@ -500,6 +615,11 @@ function carveRoom(
   tiles[tileIndex(centerX, centerY, width)] = {
     kind: "floor",
     biome: room.biome,
+    wallBiome: room.biome,
+    floorStyle: generatedSurfaceStyle(room.biome, random),
+    wallStyle: generatedSurfaceStyle(room.biome, random, 0.18),
+    floorVariant: randomInt(random, 0, 31),
+    wallVariant: randomInt(random, 0, 31),
     elevation,
     roomId: room.id,
     connected: true,
@@ -556,6 +676,18 @@ function carveLine(
       tiles[index] = {
         kind: "floor",
         biome: existing.kind === "void" ? biome : existing.biome,
+        wallBiome:
+          existing.kind === "void" ? biome : existing.wallBiome ?? existing.biome,
+        floorStyle:
+          existing.kind === "void"
+            ? generatedSurfaceStyle(biome, () => ((index * 9301 + 49297) % 233280) / 233280)
+            : existing.floorStyle,
+        wallStyle:
+          existing.kind === "void"
+            ? BIOME_SURFACE_STYLES[biome][0]
+            : existing.wallStyle,
+        floorVariant: existing.floorVariant ?? index % 29,
+        wallVariant: existing.wallVariant ?? (index * 11) % 31,
         elevation: Math.round(elevation1 + (elevation2 - elevation1) * progress),
         ...(existing.roomId ? { roomId: existing.roomId } : {}),
         ...(existing.feature ? { feature: existing.feature } : {}),
