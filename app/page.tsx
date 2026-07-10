@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
+import Image from "next/image";
 import {
   Box,
   BrickWall,
@@ -74,8 +75,18 @@ import type {
   RoomTemplate,
   Tile,
   TileDoorConfig,
+  TileFeatureConfig,
   TileKind,
+  FeatureId,
+  SurfaceStyleId,
 } from "@/lib/dungeon";
+import {
+  BIOME_STYLE_POOLS,
+  FEATURE_CATEGORIES,
+  FEATURE_DEFINITIONS,
+  SURFACE_STYLES,
+  type FeatureCategoryId,
+} from "@/lib/editor-catalog";
 
 type ToolGroupId =
   | "navigate"
@@ -88,15 +99,6 @@ type InspectorMode = "generate" | "context" | "library" | "levels";
 type SelectionMode = "rectangle" | "room" | "connected";
 type SelectionScope = "selection" | "room" | "level" | "dungeon";
 type ElevationMode = "absolute" | "raise" | "lower";
-type FeatureType =
-  | "altar"
-  | "crystal"
-  | "brazier"
-  | "fountain"
-  | "treasure"
-  | "pillar"
-  | "bridge"
-  | "trap";
 
 interface ProjectState {
   options: DungeonOptions;
@@ -259,11 +261,18 @@ const TOOL_GROUPS: Array<{
     icon: Mountain,
     tools: [
       {
-        id: "biome",
-        label: "Biome",
+        id: "floor-biome",
+        label: "Floor biome",
         icon: Paintbrush,
         shortcut: "T",
-        hint: "Preview biome materials, then release to apply the stroke.",
+        hint: "Change only existing floor materials and their biome tint.",
+      },
+      {
+        id: "wall-biome",
+        label: "Wall biome",
+        icon: BrickWall,
+        shortcut: "Y",
+        hint: "Change only wall faces without altering the floor material.",
       },
       {
         id: "water",
@@ -335,6 +344,13 @@ const TOOL_GROUPS: Array<{
         shortcut: "Q",
         hint: "Remove props and decorations while preserving tile geometry.",
       },
+      {
+        id: "erase-lighting",
+        label: "Erase lights",
+        icon: Eraser,
+        shortcut: "U",
+        hint: "Remove local light fixtures without changing tiles or props.",
+      },
     ],
   },
   {
@@ -344,17 +360,10 @@ const TOOL_GROUPS: Array<{
     tools: [
       {
         id: "lighting",
-        label: "Lighting",
-        icon: Lightbulb,
+        label: "Global lighting",
+        icon: Sun,
         shortcut: "I",
-        hint: "Choose a fixture, preview its tile, then release to place it.",
-      },
-      {
-        id: "erase-lighting",
-        label: "Erase lights",
-        icon: Eraser,
-        shortcut: "U",
-        hint: "Remove light fixtures and their light settings without changing tiles.",
+        hint: "Adjust scene-wide illumination, exposure, color, and haze.",
       },
     ],
   },
@@ -376,21 +385,25 @@ const CONNECTOR_OPTIONS: Array<{ id: ConnectorKind; label: string }> = [
   { id: "arch", label: "Stone arch" },
 ];
 
-const FEATURES: Array<{
-  id: FeatureType;
-  label: string;
-  icon: LucideIcon;
-  description: string;
-}> = [
-  { id: "altar", label: "Altar", icon: Columns3, description: "Raised ritual stone" },
-  { id: "crystal", label: "Crystal", icon: Gem, description: "Luminous crystal cluster" },
-  { id: "brazier", label: "Brazier", icon: Flame, description: "Lit stone brazier" },
-  { id: "fountain", label: "Fountain", icon: Droplets, description: "Circular water feature" },
-  { id: "treasure", label: "Treasure", icon: Box, description: "Chest and valuables" },
-  { id: "pillar", label: "Pillars", icon: Columns3, description: "Structural column set" },
-  { id: "bridge", label: "Bridge", icon: Link2, description: "Raised crossing" },
-  { id: "trap", label: "Trap rune", icon: CircleDot, description: "Glowing floor trigger" },
-];
+const FEATURES = FEATURE_DEFINITIONS.filter(
+  (feature) => feature.kind === "object",
+);
+
+const FEATURE_BY_KEY = Object.fromEntries(
+  FEATURE_DEFINITIONS.map((feature) => [feature.key, feature]),
+) as Record<string, (typeof FEATURE_DEFINITIONS)[number]>;
+
+const CATEGORY_ICONS: Record<FeatureCategoryId, LucideIcon> = {
+  furniture: Box,
+  treasure: Gem,
+  altars: Columns3,
+  gore: CircleDot,
+  crystals: Gem,
+  lighting: Lightbulb,
+  decoration: Shapes,
+  traps: CircleDot,
+  pillars: Columns3,
+};
 
 const LIGHTING_OPTIONS: Array<{
   id: LightFeature;
@@ -415,6 +428,19 @@ const LIGHTING_OPTIONS: Array<{
 const BIOME_BY_ID = Object.fromEntries(
   BIOMES.map((biome) => [biome.id, biome]),
 ) as Record<BiomeId, (typeof BIOMES)[number]>;
+
+const BIOME_ART_BY_ID: Record<BiomeId, string> = {
+  stone: "/assets/biomes/moonlit-stone.jpg",
+  cavern: "/assets/biomes/deep-cavern.jpg",
+  moss: "/assets/biomes/verdant-ruin.jpg",
+  crystal: "/assets/biomes/crystal-grotto.jpg",
+  lava: "/assets/biomes/ember-rift.jpg",
+  swamp: "/assets/biomes/sunken-mire.jpg",
+  ice: "/assets/biomes/glacial-vault.jpg",
+  keep: "/assets/biomes/old-keep.jpg",
+  fey: "/assets/biomes/feylight-warren.jpg",
+  blight: "/assets/biomes/crimson-blight.jpg",
+};
 
 const TOOL_BY_ID = Object.fromEntries(
   TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool.id, tool])),
@@ -471,7 +497,9 @@ function clearProjectIndices(
     kind: "void",
     elevation: 0,
     feature: undefined,
+    featureConfig: undefined,
     lightFixture: undefined,
+    lightFeatureConfig: undefined,
     light: undefined,
     liquid: undefined,
     door: undefined,
@@ -537,6 +565,7 @@ function validateProjectFile(value: unknown): value is {
 
   const validKinds = new Set(["void", "floor", "water", "lava"]);
   const validBiomes = new Set(BIOMES.map((biome) => biome.id));
+  const validSurfaceStyles = new Set(SURFACE_STYLES.map((style) => style.id));
   const validFeatures = new Set([
     "door",
     ...CONNECTOR_OPTIONS.map((option) => option.id),
@@ -687,6 +716,23 @@ function validateProjectFile(value: unknown): value is {
           validDoorStyles.has(tile.door.style as string) &&
           validDoorStates.has(tile.door.state as string) &&
           validDoorOrientations.has(tile.door.orientation as string));
+      const validAppearance = (appearance: unknown) =>
+        appearance === undefined ||
+        (isRecord(appearance) &&
+          validBiomes.has(appearance.biome as BiomeId) &&
+          typeof appearance.hue === "number" &&
+          appearance.hue >= -180 &&
+          appearance.hue <= 180 &&
+          typeof appearance.saturation === "number" &&
+          appearance.saturation >= 0 &&
+          appearance.saturation <= 200 &&
+          typeof appearance.variation === "number" &&
+          appearance.variation >= 0 &&
+          appearance.variation <= 100 &&
+          Number.isInteger(appearance.variant));
+      const featureConfigValid =
+        validAppearance(tile.featureConfig) &&
+        validAppearance(tile.lightFeatureConfig);
       if (liquidValid && isRecord(tile.liquid)) {
         liquidStyles.add(
           [
@@ -700,6 +746,9 @@ function validateProjectFile(value: unknown): value is {
       return (
         validKinds.has(tile.kind as string) &&
         validBiomes.has(tile.biome as BiomeId) &&
+        (tile.wallBiome === undefined || validBiomes.has(tile.wallBiome as BiomeId)) &&
+        (tile.floorStyle === undefined || validSurfaceStyles.has(tile.floorStyle as SurfaceStyleId)) &&
+        (tile.wallStyle === undefined || validSurfaceStyles.has(tile.wallStyle as SurfaceStyleId)) &&
         typeof tile.elevation === "number" &&
         Number.isFinite(tile.elevation) &&
         tile.elevation >= -3 &&
@@ -710,7 +759,8 @@ function validateProjectFile(value: unknown): value is {
           (typeof tile.roomId === "string" && roomIds.has(tile.roomId))) &&
         lightValid &&
         liquidValid &&
-        doorValid
+        doorValid &&
+        featureConfigValid
       );
     });
     const connectorsValid = floor.connectors.every(
@@ -863,6 +913,12 @@ export default function Home() {
   const [selectionScope, setSelectionScope] =
     useState<SelectionScope>("selection");
   const [paintBiome, setPaintBiome] = useState<BiomeId>("crystal");
+  const [paintWallBiome, setPaintWallBiome] = useState<BiomeId>("stone");
+  const [paintFloorStyle, setPaintFloorStyle] =
+    useState<SurfaceStyleId>("castle-stone");
+  const [paintWallStyle, setPaintWallStyle] =
+    useState<SurfaceStyleId>("castle-stone");
+  const [materialRandomness, setMaterialRandomness] = useState(28);
   const [paintElevation, setPaintElevation] = useState(1);
   const [overrideFloorElevation, setOverrideFloorElevation] = useState(false);
   const [elevationStep, setElevationStep] = useState(1);
@@ -873,7 +929,14 @@ export default function Home() {
   const [connectorKind, setConnectorKind] =
     useState<ConnectorKind>("stairs-down");
   const [connectorTarget, setConnectorTarget] = useState(1);
-  const [featureType, setFeatureType] = useState<FeatureType>("crystal");
+  const [featureSelectionKey, setFeatureSelectionKey] =
+    useState("object:crystal");
+  const [featureCategory, setFeatureCategory] =
+    useState<FeatureCategoryId>("crystals");
+  const [featureBiome, setFeatureBiome] = useState<BiomeId>("crystal");
+  const [featureHue, setFeatureHue] = useState(0);
+  const [featureSaturation, setFeatureSaturation] = useState(100);
+  const [featureVariation, setFeatureVariation] = useState(55);
   const [doorStyle, setDoorStyle] =
     useState<TileDoorConfig["style"]>("wood");
   const [doorState, setDoorState] =
@@ -882,7 +945,7 @@ export default function Home() {
     useState<TileDoorConfig["orientation"]>("auto");
   const [lightType, setLightType] = useState<LightFeature>("torch");
   const [lightingPanel, setLightingPanel] =
-    useState<"fixtures" | "global">("fixtures");
+    useState<"fixtures" | "global">("global");
   const [lightColor, setLightColor] = useState("#ff9a52");
   const [lightIntensity, setLightIntensity] = useState(2.8);
   const [lightRadius, setLightRadius] = useState(5);
@@ -956,6 +1019,11 @@ export default function Home() {
   const activeGroupDefinition =
     TOOL_GROUPS.find((group) => group.id === activeGroup) || TOOL_GROUPS[0];
   const activeTool = TOOL_BY_ID[tool];
+  const selectedFeatureDefinition =
+    FEATURE_BY_KEY[featureSelectionKey] ?? FEATURE_DEFINITIONS[0];
+  const visibleFeatureDefinitions = FEATURE_DEFINITIONS.filter(
+    (feature) => feature.category === featureCategory,
+  );
   const selectedIndices = useMemo(() => Array.from(selected), [selected]);
   const selectedTiles = useMemo(
     () =>
@@ -1003,6 +1071,14 @@ export default function Home() {
       if (!first) return;
       setTileKind(first.kind);
       setPaintBiome(first.biome);
+      setPaintWallBiome(first.wallBiome ?? first.biome);
+      setPaintFloorStyle(
+        first.floorStyle ?? BIOME_STYLE_POOLS[first.biome][0],
+      );
+      setPaintWallStyle(
+        first.wallStyle ??
+          BIOME_STYLE_POOLS[first.wallBiome ?? first.biome][0],
+      );
       setPaintElevation(first.elevation);
       setConnectedTextures(first.connected);
       if (first.kind === "water" && first.liquid) {
@@ -1034,6 +1110,31 @@ export default function Home() {
         setLightFlicker(first.light.flicker);
         setLightCastsShadows(first.light.castsShadows);
         setLightOrientation(first.light.orientation);
+      }
+      const placedDefinition = first.feature
+        ? FEATURE_DEFINITIONS.find(
+            (feature) =>
+              feature.kind === "object" && feature.id === first.feature,
+          )
+        : first.lightFixture
+          ? FEATURE_DEFINITIONS.find(
+              (feature) =>
+                feature.kind === "light" && feature.id === first.lightFixture,
+            )
+          : undefined;
+      if (placedDefinition) {
+        setFeatureSelectionKey(placedDefinition.key);
+        setFeatureCategory(placedDefinition.category);
+      }
+      const placedAppearance =
+        placedDefinition?.kind === "light"
+          ? first.lightFeatureConfig
+          : first.featureConfig;
+      if (placedAppearance) {
+        setFeatureBiome(placedAppearance.biome);
+        setFeatureHue(placedAppearance.hue);
+        setFeatureSaturation(placedAppearance.saturation);
+        setFeatureVariation(placedAppearance.variation);
       }
       if (first.feature === "door" && first.door) {
         setDoorStyle(first.door.style);
@@ -1341,13 +1442,16 @@ export default function Home() {
         return;
       }
       const indices =
-        tool === "lighting"
+        ["lighting", "feature", "floor-biome", "wall-biome"].includes(tool)
           ? rawIndices.filter(
               (index) => currentFloor.tiles[index]?.kind !== "void",
             )
           : rawIndices;
-      if (tool === "lighting" && !indices.length) {
-        announce("Place lights on an existing dungeon surface");
+      if (
+        ["lighting", "feature", "floor-biome", "wall-biome"].includes(tool) &&
+        !indices.length
+      ) {
+        announce("Use this tool on an existing dungeon surface");
         return;
       }
       if (tool === "erase") {
@@ -1360,6 +1464,7 @@ export default function Home() {
             paintTiles(floor, indices, {
               lightFixture: undefined,
               light: undefined,
+              lightFeatureConfig: undefined,
             }),
           "Remove lights",
           "erase-lights",
@@ -1375,7 +1480,11 @@ export default function Home() {
           return;
         }
         commitCurrentFloor(
-          (floor) => paintTiles(floor, featureIndices, { feature: undefined }),
+          (floor) =>
+            paintTiles(floor, featureIndices, {
+              feature: undefined,
+              featureConfig: undefined,
+            }),
           "Remove features",
           "erase-features",
         );
@@ -1401,6 +1510,51 @@ export default function Home() {
             }),
           "Remove structures",
           "erase-structures:floor:" + safeFloorIndex,
+        );
+        return;
+      }
+      if (tool === "floor-biome" || tool === "wall-biome") {
+        const layer = tool === "floor-biome" ? "floor" : "wall";
+        const surfaceBiome = layer === "floor" ? paintBiome : paintWallBiome;
+        const chosenStyle =
+          layer === "floor" ? paintFloorStyle : paintWallStyle;
+        const pool = BIOME_STYLE_POOLS[surfaceBiome];
+        const selectedSet = new Set(indices);
+        commitCurrentFloor(
+          (floor) => ({
+            ...floor,
+            tiles: floor.tiles.map((tile, index) => {
+              if (!selectedSet.has(index) || tile.kind === "void") return tile;
+              const seedValue =
+                Math.abs(
+                  Math.sin(
+                    index * 12.9898 +
+                      safeFloorIndex * 78.233 +
+                      materialRandomness * 0.417,
+                  ) * 43758.5453,
+                ) % 1;
+              const style =
+                seedValue * 100 < materialRandomness
+                  ? pool[Math.floor(seedValue * pool.length * 17) % pool.length]
+                  : chosenStyle;
+              return layer === "floor"
+                ? {
+                    ...tile,
+                    biome: surfaceBiome,
+                    floorStyle: style,
+                    floorVariant: Math.floor(seedValue * 997),
+                    connected: connectedTextures,
+                  }
+                : {
+                    ...tile,
+                    wallBiome: surfaceBiome,
+                    wallStyle: style,
+                    wallVariant: Math.floor(seedValue * 997),
+                  };
+            }),
+          }),
+          `Paint ${layer} materials`,
+          `paint-${layer}-materials`,
         );
         return;
       }
@@ -1447,14 +1601,14 @@ export default function Home() {
         patch = {
           kind: "floor",
           biome: paintBiome,
+          wallBiome: paintBiome,
+          floorStyle: paintFloorStyle,
+          wallStyle: paintWallStyle,
           elevation: overrideFloorElevation ? paintElevation : snappedElevation,
           connected: connectedTextures,
           liquid: undefined,
         };
         label = "Carve floor";
-      } else if (tool === "biome") {
-        patch = { biome: paintBiome, connected: connectedTextures };
-        label = "Paint " + BIOME_BY_ID[paintBiome].label;
       } else if (tool === "water") {
         patch = {
           kind: "water",
@@ -1462,6 +1616,8 @@ export default function Home() {
           door: undefined,
           lightFixture: undefined,
           light: undefined,
+          featureConfig: undefined,
+          lightFeatureConfig: undefined,
           connected: connectedTextures,
           liquid: {
             color: waterColor,
@@ -1479,6 +1635,8 @@ export default function Home() {
           door: undefined,
           lightFixture: undefined,
           light: undefined,
+          featureConfig: undefined,
+          lightFeatureConfig: undefined,
           connected: connectedTextures,
           liquid: {
             color: lavaColor,
@@ -1504,16 +1662,37 @@ export default function Home() {
         };
         label = "Place door";
       } else if (tool === "feature") {
-        patch = {
-          kind: "floor",
-          feature: featureType,
-          door: undefined,
-          liquid: undefined,
+        const appearance: TileFeatureConfig = {
+          biome: featureBiome,
+          hue: featureHue,
+          saturation: featureSaturation,
+          variation: featureVariation,
+          variant: Math.floor(Math.random() * 1_000_000),
         };
-        label =
-          "Place " +
-          (FEATURES.find((feature) => feature.id === featureType)?.label ||
-            "feature");
+        if (selectedFeatureDefinition.kind === "light") {
+          const preset = LIGHTING_OPTIONS.find(
+            (option) => option.id === selectedFeatureDefinition.id,
+          );
+          patch = {
+            lightFixture: selectedFeatureDefinition.id as LightFeature,
+            lightFeatureConfig: appearance,
+            light: {
+              color: lightColor || preset?.color || "#ff9a52",
+              intensity: lightIntensity || preset?.intensity || 2.8,
+              radius: lightRadius || preset?.radius || 5,
+              flicker: lightFlicker ?? preset?.flicker ?? false,
+              castsShadows: lightCastsShadows,
+              orientation: lightOrientation,
+            },
+          };
+        } else {
+          patch = {
+            feature: selectedFeatureDefinition.id as FeatureId,
+            featureConfig: appearance,
+            door: undefined,
+          };
+        }
+        label = "Place " + selectedFeatureDefinition.label;
       } else if (tool === "lighting") {
         patch = {
           lightFixture: lightType,
@@ -1532,7 +1711,10 @@ export default function Home() {
             "light");
       }
       if (!patch) return;
-      if (["water", "lava", "door", "feature"].includes(tool)) {
+      if (
+        ["water", "lava", "door"].includes(tool) ||
+        (tool === "feature" && selectedFeatureDefinition.kind === "object")
+      ) {
         commitProject(
           (current) =>
             clearProjectIndices(current, safeFloorIndex, indices, patch || {}),
@@ -1561,7 +1743,10 @@ export default function Home() {
       doorStyle,
       elevationMode,
       elevationStep,
-      featureType,
+      featureBiome,
+      featureHue,
+      featureSaturation,
+      featureVariation,
       lavaColor,
       lavaEdgeStyle,
       lavaOpacity,
@@ -1574,12 +1759,17 @@ export default function Home() {
       lightRadius,
       lightType,
       paintBiome,
+      paintWallBiome,
+      paintFloorStyle,
+      paintWallStyle,
       paintElevation,
+      materialRandomness,
       overrideFloorElevation,
       placeConnector,
       placeRoom,
       safeFloorIndex,
       selectedIndices,
+      selectedFeatureDefinition,
       tool,
       waterColor,
       waterEdgeStyle,
@@ -1620,6 +1810,9 @@ export default function Home() {
     const patch: Partial<Tile> = {
       kind: tileKind,
       biome: paintBiome,
+      wallBiome: paintWallBiome,
+      floorStyle: paintFloorStyle,
+      wallStyle: paintWallStyle,
       elevation: tileKind === "void" ? 0 : paintElevation,
       connected: connectedTextures,
       liquid:
@@ -1694,6 +1887,9 @@ export default function Home() {
     lavaOpacity,
     lavaRoughness,
     paintBiome,
+    paintWallBiome,
+    paintFloorStyle,
+    paintWallStyle,
     paintElevation,
     scopedSelection,
     selectionScope,
@@ -1768,6 +1964,55 @@ export default function Home() {
     lightOrientation,
     lightRadius,
     lightType,
+    selectedIndices,
+  ]);
+
+  const applySelectedFeatureAppearance = useCallback(() => {
+    const featureIds = new Set(FEATURES.map((feature) => feature.id));
+    const targetIndices = selectedIndices.filter((index) => {
+      const tile = currentFloor.tiles[index];
+      return Boolean(
+        (tile?.feature && featureIds.has(tile.feature as FeatureId)) ||
+          tile?.lightFixture,
+      );
+    });
+    if (!targetIndices.length) {
+      announce("Select at least one placed feature");
+      return;
+    }
+    const targetSet = new Set(targetIndices);
+    commitCurrentFloor(
+      (floor) => ({
+        ...floor,
+        tiles: floor.tiles.map((tile, index) => {
+          if (!targetSet.has(index)) return tile;
+          const next = { ...tile };
+          const appearance = (existing?: TileFeatureConfig): TileFeatureConfig => ({
+            biome: featureBiome,
+            hue: featureHue,
+            saturation: featureSaturation,
+            variation: featureVariation,
+            variant: existing?.variant ?? Math.floor(Math.random() * 1_000_000),
+          });
+          if (tile.feature && featureIds.has(tile.feature as FeatureId)) {
+            next.featureConfig = appearance(tile.featureConfig);
+          }
+          if (tile.lightFixture) {
+            next.lightFeatureConfig = appearance(tile.lightFeatureConfig);
+          }
+          return next;
+        }),
+      }),
+      "Update feature appearance",
+    );
+  }, [
+    announce,
+    commitCurrentFloor,
+    currentFloor.tiles,
+    featureBiome,
+    featureHue,
+    featureSaturation,
+    featureVariation,
     selectedIndices,
   ]);
 
@@ -1977,6 +2222,7 @@ export default function Home() {
 
   const changeTool = (nextTool: ViewportTool) => {
     transactionRef.current = { key: "", time: 0 };
+    if (nextTool === "lighting") setLightingPanel("global");
     setTool(nextTool);
     const group = TOOL_GROUPS.find((entry) =>
       entry.tools.some((candidate) => candidate.id === nextTool),
@@ -2019,8 +2265,9 @@ export default function Home() {
 
   const chooseLightPreset = (fixture: LightFeature) => {
     applyLightPresetValues(fixture);
-    setLightingPanel("fixtures");
-    changeTool("lighting");
+    setFeatureCategory("lighting");
+    setFeatureSelectionKey(`light:${fixture}`);
+    changeTool("feature");
   };
 
   const chooseGlobalLighting = () => {
@@ -2189,7 +2436,8 @@ export default function Home() {
       h: "pan",
       b: "floor",
       r: "room",
-      t: "biome",
+      t: "floor-biome",
+      y: "wall-biome",
       w: "water",
       l: "lava",
       g: "elevation",
@@ -2274,7 +2522,6 @@ export default function Home() {
       }
       const nextTool = shortcuts[key];
       if (nextTool) {
-        if (nextTool === "lighting") setLightingPanel("fixtures");
         changeTool(nextTool);
       }
     };
@@ -2630,43 +2877,13 @@ export default function Home() {
                 ? (
                   <>
                     <button
-                      className={lightingPanel === "global" ? "is-active" : ""}
+                      className={tool === "lighting" ? "is-active" : ""}
                       onClick={chooseGlobalLighting}
-                      aria-pressed={lightingPanel === "global"}
+                      aria-pressed={tool === "lighting"}
                       title="Global illumination, exposure, and atmosphere"
                     >
                       <Sun size={15} />
-                      <span>Global</span>
-                    </button>
-                    {LIGHTING_OPTIONS.map((preset) => {
-                      const Icon = preset.icon;
-                      return (
-                      <button
-                        key={preset.id}
-                        className={
-                          lightingPanel === "fixtures" && lightType === preset.id
-                            ? "is-active"
-                            : ""
-                        }
-                        onClick={() => chooseLightPreset(preset.id)}
-                        aria-pressed={
-                          lightingPanel === "fixtures" && lightType === preset.id
-                        }
-                        title={preset.label + ". " + preset.description}
-                      >
-                        <Icon size={15} />
-                        <span>{preset.label}</span>
-                      </button>
-                      );
-                    })}
-                    <button
-                      className={tool === "erase-lighting" ? "is-active" : ""}
-                      onClick={() => changeTool("erase-lighting")}
-                      aria-pressed={tool === "erase-lighting"}
-                      title="Remove light fixtures without altering tiles or props"
-                    >
-                      <Eraser size={15} />
-                      <span>Erase lights</span>
+                      <span>Global lighting</span>
                     </button>
                   </>
                 )
@@ -2967,8 +3184,20 @@ export default function Home() {
                         <dd>{infoTile.elevation > 0 ? "+" : ""}{infoTile.elevation * 5} ft</dd>
                       </div>
                       <div>
-                        <dt>Material</dt>
-                        <dd>{BIOME_BY_ID[infoTile.biome].label}</dd>
+                        <dt>Floor material</dt>
+                        <dd>
+                          {SURFACE_STYLES.find((style) => style.id === infoTile.floorStyle)?.label ?? BIOME_BY_ID[infoTile.biome].label}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Wall material</dt>
+                        <dd>
+                          {SURFACE_STYLES.find((style) => style.id === infoTile.wallStyle)?.label ?? BIOME_BY_ID[infoTile.wallBiome ?? infoTile.biome].label}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Biome pairing</dt>
+                        <dd>{BIOME_BY_ID[infoTile.biome].label} / {BIOME_BY_ID[infoTile.wallBiome ?? infoTile.biome].label}</dd>
                       </div>
                       <div>
                         <dt>Connections</dt>
@@ -2978,7 +3207,7 @@ export default function Home() {
                     <div className="tile-object-list">
                       <span>Objects on this tile</span>
                       {infoFeature && (
-                        <div><Sparkles size={13} /><span><strong>{infoFeature.label}</strong><small>{infoFeature.description}</small></span></div>
+                        <div><Sparkles size={13} /><span><strong>{infoFeature.label}</strong><small>{infoFeature.description}{infoTile.featureConfig ? ` · ${BIOME_BY_ID[infoTile.featureConfig.biome].label} · ${infoTile.featureConfig.variation}% variation` : ""}</small></span></div>
                       )}
                       {infoTile.feature === "door" && (
                         <div><DoorOpen size={13} /><span><strong>{infoTile.door?.style ?? "Wood"} door</strong><small>{infoTile.door?.state ?? "closed"} · {infoTile.door?.orientation ?? "automatic orientation"}</small></span></div>
@@ -2987,7 +3216,7 @@ export default function Home() {
                         <div><Link2 size={13} /><span><strong>{infoConnectorType.label}</strong><small>{infoDestination ? `Links to ${infoDestination.name}` : "Unlinked entrance or exit"}</small></span></div>
                       )}
                       {infoLight && (
-                        <div><Lightbulb size={13} /><span><strong>{infoLight.label}</strong><small>{infoTile.light?.intensity.toFixed(1) ?? infoLight.intensity.toFixed(1)} brightness · {infoTile.light?.radius ?? infoLight.radius} tile range</small></span></div>
+                        <div><Lightbulb size={13} /><span><strong>{infoLight.label}</strong><small>{infoTile.light?.intensity.toFixed(1) ?? infoLight.intensity.toFixed(1)} brightness · {infoTile.light?.radius ?? infoLight.radius} tile range{infoTile.lightFeatureConfig ? ` · ${BIOME_BY_ID[infoTile.lightFeatureConfig.biome].label}` : ""}</small></span></div>
                       )}
                       {(infoTile.kind === "water" || infoTile.kind === "lava") && (
                         <div><Waves size={13} /><span><strong>{infoTile.kind === "water" ? "Water pool" : "Lava flow"}</strong><small>{infoTile.liquid?.edgeStyle === "tile" ? "Square tile edges" : "Dynamic organic edges"} · {Math.round((infoTile.liquid?.opacity ?? 1) * 100)}% opacity</small></span></div>
@@ -3147,39 +3376,36 @@ export default function Home() {
                         </button>
                       </div>
                     </label>
-                    <label>
-                      <span>Primary biome</span>
-                      <select
-                        value={generatorDraft.primaryBiome}
-                        onChange={(event) =>
-                          updateOptions({
-                            primaryBiome: event.target.value as BiomeId,
-                          })
-                        }
-                      >
+                    <fieldset className="biome-fieldset">
+                      <legend>Primary biome</legend>
+                      <div className="biome-palette">
                         {BIOMES.map((biome) => (
-                          <option key={biome.id} value={biome.id}>
-                            {biome.label}
-                          </option>
+                          <button
+                            key={biome.id}
+                            type="button"
+                            className={
+                              generatorDraft.primaryBiome === biome.id ? "is-active" : ""
+                            }
+                            style={{ "--biome": biome.color } as CSSProperties}
+                            onClick={() =>
+                              updateOptions({ primaryBiome: biome.id })
+                            }
+                            aria-pressed={generatorDraft.primaryBiome === biome.id}
+                            aria-label={biome.label}
+                          >
+                            <Image
+                              src={BIOME_ART_BY_ID[biome.id]}
+                              alt=""
+                              width={320}
+                              height={320}
+                              unoptimized
+                            />
+                            <span>{biome.label}</span>
+                            <i aria-hidden="true" />
+                          </button>
                         ))}
-                      </select>
-                    </label>
-                    <div className="biome-palette">
-                      {BIOMES.map((biome) => (
-                        <button
-                          key={biome.id}
-                          className={
-                            generatorDraft.primaryBiome === biome.id ? "is-active" : ""
-                          }
-                          style={{ "--biome": biome.color } as CSSProperties}
-                          onClick={() =>
-                            updateOptions({ primaryBiome: biome.id })
-                          }
-                          data-tip={biome.label}
-                          aria-label={biome.label}
-                        />
-                      ))}
-                    </div>
+                      </div>
+                    </fieldset>
                     <label className="range-control">
                       <span>
                         Automatic water
@@ -3615,7 +3841,7 @@ export default function Home() {
                         </select>
                       </label>
                       <label>
-                        <span>Biome material</span>
+                        <span>Floor biome</span>
                         <select
                           value={paintBiome}
                           onChange={(event) =>
@@ -3627,6 +3853,31 @@ export default function Home() {
                               {biome.label}
                             </option>
                           ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Wall biome</span>
+                        <select
+                          value={paintWallBiome}
+                          onChange={(event) =>
+                            setPaintWallBiome(event.target.value as BiomeId)
+                          }
+                        >
+                          {BIOMES.map((biome) => (
+                            <option key={biome.id} value={biome.id}>{biome.label}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Floor style</span>
+                        <select value={paintFloorStyle} onChange={(event) => setPaintFloorStyle(event.target.value as SurfaceStyleId)}>
+                          {SURFACE_STYLES.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Wall style</span>
+                        <select value={paintWallStyle} onChange={(event) => setPaintWallStyle(event.target.value as SurfaceStyleId)}>
+                          {SURFACE_STYLES.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
                         </select>
                       </label>
                       <label className="range-control">
@@ -3780,6 +4031,36 @@ export default function Home() {
                         Apply to {selectionScope}
                       </button>
                     </div>
+
+                    {selectedTiles.some(
+                      (tile) =>
+                        Boolean(tile.lightFixture) ||
+                        FEATURES.some((feature) => feature.id === tile.feature),
+                    ) && (
+                      <div className="config-section">
+                        <div className="config-section-header">
+                          <span>
+                            <strong>Selected feature appearance</strong>
+                            <small>Edit props and local light models</small>
+                          </span>
+                          <Dices size={16} />
+                        </div>
+                        <div className="form-stack">
+                          <label>
+                            <span>Biome treatment</span>
+                            <select value={featureBiome} onChange={(event) => setFeatureBiome(event.target.value as BiomeId)}>
+                              {BIOMES.map((biome) => <option key={biome.id} value={biome.id}>{biome.label}</option>)}
+                            </select>
+                          </label>
+                          <label className="range-control"><span>Hue shift <output>{featureHue}°</output></span><input type="range" min="-180" max="180" value={featureHue} onChange={(event) => setFeatureHue(Number(event.target.value))} /></label>
+                          <label className="range-control"><span>Saturation <output>{featureSaturation}%</output></span><input type="range" min="0" max="200" value={featureSaturation} onChange={(event) => setFeatureSaturation(Number(event.target.value))} /></label>
+                          <label className="range-control"><span>Variation <output>{featureVariation}%</output></span><input type="range" min="0" max="100" value={featureVariation} onChange={(event) => setFeatureVariation(Number(event.target.value))} /></label>
+                          <button className="secondary-action full" onClick={applySelectedFeatureAppearance}>
+                            Apply feature appearance
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {selectedTiles.some((tile) => tile.feature === "door") && (
                       <div className="config-section">
@@ -4088,12 +4369,11 @@ export default function Home() {
                       </label>
                     </div>
                   </>
-                ) : tool === "floor" || tool === "biome" ? (
+                ) : tool === "floor" ? (
                   <>
                     <div className="intro-copy">
-                      {tool === "floor"
-                        ? "Drag to preview walkable tiles using the active biome and height; release once to apply."
-                        : "Drag to preview a material stroke on existing surfaces; release once to apply."}
+                      Drag to preview walkable tiles using the active biome and
+                      height; release once to apply.
                     </div>
                     <div className="form-stack">
                       <label>
@@ -4125,8 +4405,7 @@ export default function Home() {
                           }
                         />
                       </label>
-                      {tool === "floor" && (
-                        <>
+                      <>
                           <label className="switch-field">
                             <span>
                               <strong>Override snapped elevation</strong>
@@ -4163,8 +4442,7 @@ export default function Home() {
                               />
                             </label>
                           )}
-                        </>
-                      )}
+                      </>
                       <label className="switch-field">
                         <span>
                           <strong>Connected materials</strong>
@@ -4178,6 +4456,117 @@ export default function Home() {
                           }
                         />
                       </label>
+                    </div>
+                  </>
+                ) : tool === "floor-biome" || tool === "wall-biome" ? (
+                  <>
+                    <div className="intro-copy">
+                      {tool === "floor-biome"
+                        ? "Repaint only existing floor surfaces. Walls, elevation, props, and room geometry remain unchanged."
+                        : "Repaint only wall and elevation faces. Floor surfaces and placed objects remain unchanged."}
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Biome tint</span>
+                        <select
+                          value={
+                            tool === "floor-biome" ? paintBiome : paintWallBiome
+                          }
+                          onChange={(event) => {
+                            const biome = event.target.value as BiomeId;
+                            if (tool === "floor-biome") {
+                              setPaintBiome(biome);
+                              setPaintFloorStyle(BIOME_STYLE_POOLS[biome][0]);
+                            } else {
+                              setPaintWallBiome(biome);
+                              setPaintWallStyle(BIOME_STYLE_POOLS[biome][0]);
+                            }
+                          }}
+                        >
+                          {BIOMES.map((biome) => (
+                            <option key={biome.id} value={biome.id}>
+                              {biome.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <div className="surface-style-grid">
+                        {SURFACE_STYLES.map((style) => {
+                          const activeStyle =
+                            tool === "floor-biome"
+                              ? paintFloorStyle
+                              : paintWallStyle;
+                          return (
+                            <button
+                              key={style.id}
+                              className={activeStyle === style.id ? "is-active" : ""}
+                              onClick={() =>
+                                tool === "floor-biome"
+                                  ? setPaintFloorStyle(style.id)
+                                  : setPaintWallStyle(style.id)
+                              }
+                              aria-pressed={activeStyle === style.id}
+                            >
+                              <span
+                                className={
+                                  tool === "floor-biome"
+                                    ? "surface-style-swatch is-floor"
+                                    : "surface-style-swatch is-wall"
+                                }
+                                style={
+                                  {
+                                    "--surface-x": `${(style.cell % 4) * 33.333}%`,
+                                    "--surface-y": `${Math.floor(style.cell / 4) * 33.333}%`,
+                                  } as CSSProperties
+                                }
+                              />
+                              <small>{style.label}</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <label className="range-control">
+                        <span>
+                          Style randomization
+                          <output>{materialRandomness}%</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={materialRandomness}
+                          onChange={(event) =>
+                            setMaterialRandomness(Number(event.target.value))
+                          }
+                        />
+                        <small className="field-help">
+                          Blends in compatible styles from the selected biome
+                          pool while keeping the stroke deterministic.
+                        </small>
+                      </label>
+                      <label className="range-control">
+                        <span>Brush size <output>{brushRadius}</output></span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="6"
+                          value={brushRadius}
+                          onChange={(event) => setBrushRadius(Number(event.target.value))}
+                        />
+                      </label>
+                      {tool === "floor-biome" && (
+                        <label className="switch-field">
+                          <span>
+                            <strong>Connected textures</strong>
+                            <small>Merge matching neighboring floor-style edges</small>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={connectedTextures}
+                            onChange={(event) => setConnectedTextures(event.target.checked)}
+                          />
+                        </label>
+                      )}
                     </div>
                   </>
                 ) : tool === "water" || tool === "lava" ? (
@@ -4496,22 +4885,80 @@ export default function Home() {
                 ) : tool === "feature" ? (
                   <>
                     <div className="intro-copy">
-                      Choose a prop, then click a walkable tile. Every feature
-                      uses a distinct 3D silhouette and material.
+                      Choose a category, biome variant, and asset. Hue,
+                      saturation, and variation are stored on every placed
+                      object so repeated props remain visually distinct.
                     </div>
-                    <div className="feature-grid">
-                      {FEATURES.map((feature) => {
-                        const Icon = feature.icon;
+                    <div className="feature-category-grid">
+                      {FEATURE_CATEGORIES.map((category) => {
+                        const Icon = CATEGORY_ICONS[category.id];
                         return (
                           <button
-                            key={feature.id}
+                            key={category.id}
                             className={
-                              featureType === feature.id ? "is-active" : ""
+                              featureCategory === category.id ? "is-active" : ""
                             }
-                            onClick={() => setFeatureType(feature.id)}
-                            aria-pressed={featureType === feature.id}
+                            onClick={() => {
+                              const first = FEATURE_DEFINITIONS.find(
+                                (feature) => feature.category === category.id,
+                              );
+                              setFeatureCategory(category.id);
+                              if (first) {
+                                setFeatureSelectionKey(first.key);
+                                if (first.kind === "light") {
+                                  applyLightPresetValues(first.id as LightFeature);
+                                }
+                              }
+                            }}
+                            aria-pressed={featureCategory === category.id}
                           >
-                            <Icon size={20} />
+                            <Icon size={15} />
+                            <span>{category.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="config-section">
+                      <div className="config-section-header">
+                        <span>
+                          <strong>Biome variation</strong>
+                          <small>Every asset supports every biome</small>
+                        </span>
+                      </div>
+                      <div className="feature-biome-strip">
+                        {BIOMES.map((biome) => (
+                          <button
+                            key={biome.id}
+                            className={featureBiome === biome.id ? "is-active" : ""}
+                            onClick={() => setFeatureBiome(biome.id)}
+                            aria-pressed={featureBiome === biome.id}
+                            title={biome.label}
+                            style={{ "--biome": biome.color } as CSSProperties}
+                          >
+                            <span />
+                            {biome.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="feature-grid">
+                      {visibleFeatureDefinitions.map((feature) => {
+                        const Icon = CATEGORY_ICONS[feature.category];
+                        return (
+                          <button
+                            key={feature.key}
+                            className={
+                              featureSelectionKey === feature.key ? "is-active" : ""
+                            }
+                            onClick={() => {
+                              setFeatureSelectionKey(feature.key);
+                              if (feature.kind === "light") {
+                                applyLightPresetValues(feature.id as LightFeature);
+                              }
+                            }}
+                            aria-pressed={featureSelectionKey === feature.key}
+                          >
+                            <Icon size={18} />
                             <span>
                               <strong>{feature.label}</strong>
                               <small>{feature.description}</small>
@@ -4520,11 +4967,50 @@ export default function Home() {
                         );
                       })}
                     </div>
+                    <div className="config-section">
+                      <div className="config-section-header">
+                        <span>
+                          <strong>Appearance variation</strong>
+                          <small>{BIOME_BY_ID[featureBiome].label} material treatment</small>
+                        </span>
+                        <Dices size={15} />
+                      </div>
+                      <div className="form-stack">
+                        <label className="range-control">
+                          <span>Hue shift <output>{featureHue}°</output></span>
+                          <input type="range" min="-180" max="180" value={featureHue} onChange={(event) => setFeatureHue(Number(event.target.value))} />
+                        </label>
+                        <label className="range-control">
+                          <span>Saturation <output>{featureSaturation}%</output></span>
+                          <input type="range" min="0" max="200" value={featureSaturation} onChange={(event) => setFeatureSaturation(Number(event.target.value))} />
+                        </label>
+                        <label className="range-control">
+                          <span>Model variation <output>{featureVariation}%</output></span>
+                          <input type="range" min="0" max="100" value={featureVariation} onChange={(event) => setFeatureVariation(Number(event.target.value))} />
+                          <small className="field-help">Controls stable changes to scale, proportions, rotation, wear, and component placement.</small>
+                        </label>
+                      </div>
+                    </div>
+                    {selectedFeatureDefinition.kind === "light" && (
+                      <div className="config-section">
+                        <div className="config-section-header">
+                          <span><strong>Local light</strong><small>Illumination emitted by this feature</small></span>
+                          <Lightbulb size={15} />
+                        </div>
+                        <div className="form-stack">
+                          <label className="color-control">
+                            <span>Light color</span>
+                            <div className="color-row"><input className="color-input" type="color" value={lightColor} onChange={(event) => setLightColor(event.target.value)} /><output>{lightColor}</output></div>
+                          </label>
+                          <label className="range-control"><span>Brightness <output>{lightIntensity.toFixed(1)}</output></span><input type="range" min="0.5" max="6" step="0.1" value={lightIntensity} onChange={(event) => setLightIntensity(Number(event.target.value))} /></label>
+                          <label className="range-control"><span>Range <output>{lightRadius} tiles</output></span><input type="range" min="2" max="12" value={lightRadius} onChange={(event) => setLightRadius(Number(event.target.value))} /></label>
+                          <label className="switch-field"><span><strong>Flame flicker</strong><small>Animate brightness variation</small></span><input type="checkbox" checked={lightFlicker} onChange={(event) => setLightFlicker(event.target.checked)} /></label>
+                          <label className="switch-field"><span><strong>Cast shadows</strong><small>Higher fidelity with a GPU cost</small></span><input type="checkbox" checked={lightCastsShadows} onChange={(event) => setLightCastsShadows(event.target.checked)} /></label>
+                        </div>
+                      </div>
+                    )}
                     <div className="compact-control-group">
-                      <span>
-                        <strong>Placement</strong>
-                        <small>Preview on press, apply on release</small>
-                      </span>
+                      <span><strong>Placement</strong><small>New stable variant on every release</small></span>
                       <span className="control-value">Single tile</span>
                     </div>
                   </>

@@ -43,16 +43,22 @@ test("server-renders the DELVE 3D editor shell", async () => {
 });
 
 test("ships the renderer, editing workflows, and generated art", async () => {
-  const [viewport, page, floorAtlas, wallAtlas, socialCard] = await Promise.all([
+  const [viewport, page, floorAtlas, wallAtlas, keepBiome, feyBiome, blightBiome, socialCard] = await Promise.all([
     readFile(new URL("../components/DungeonViewport3D.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
-    access(new URL("../public/assets/luminous-pbr-floor-atlas.png", import.meta.url)),
-    access(new URL("../public/assets/luminous-pbr-wall-atlas.png", import.meta.url)),
+    access(new URL("../public/assets/delve-floor-material-variants.png", import.meta.url)),
+    access(new URL("../public/assets/delve-wall-material-variants.png", import.meta.url)),
+    access(new URL("../public/assets/biomes/old-keep.jpg", import.meta.url)),
+    access(new URL("../public/assets/biomes/feylight-warren.jpg", import.meta.url)),
+    access(new URL("../public/assets/biomes/crimson-blight.jpg", import.meta.url)),
     access(new URL("../public/og.png", import.meta.url)),
   ]);
 
   assert.equal(floorAtlas, undefined);
   assert.equal(wallAtlas, undefined);
+  assert.equal(keepBiome, undefined);
+  assert.equal(feyBiome, undefined);
+  assert.equal(blightBiome, undefined);
   assert.equal(socialCard, undefined);
   assert.match(viewport, /new THREE\.WebGLRenderer/);
   assert.match(viewport, /preserveDrawingBuffer:\s*true/);
@@ -67,8 +73,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /wall\.kind === "elevation"/);
   assert.match(viewport, /lightFixture/);
   assert.match(viewport, /edgeStyle === "organic"/);
-  assert.match(viewport, /luminous-pbr-floor-atlas\.png/);
-  assert.match(viewport, /luminous-pbr-wall-atlas\.png/);
+  assert.match(viewport, /delve-floor-material-variants\.png/);
+  assert.match(viewport, /delve-wall-material-variants\.png/);
+  assert.match(viewport, /function applyFeatureVariation/);
   assert.match(page, /schemaVersion:\s*2/);
   assert.match(page, /3D view PNG/);
   assert.match(page, /Top-down SVG/);
@@ -86,4 +93,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Erase structures/);
   assert.match(page, /Tile information/);
   assert.match(page, /generator-dialog/);
+  assert.match(page, /Floor biome/);
+  assert.match(page, /Wall biome/);
+  assert.match(page, /Style randomization/);
+  assert.match(page, /Selected feature appearance/);
+  assert.match(page, /Biome variation/);
 });
