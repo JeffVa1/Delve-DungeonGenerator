@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { access, readFile } from "node:fs/promises";
+import test from "node:test";
+
+async function render() {
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
+  const { default: worker } = await import(workerUrl.href);
+
+  return worker.fetch(
+    new Request("http://localhost/", {
+      headers: { accept: "text/html" },
+    }),
+    {
+      ASSETS: {
+        fetch: async () => new Response("Not found", { status: 404 }),
+      },
+    },
+    {
+      waitUntil() {},
+      passThroughOnException() {},
+    },
+  );
+}
+
+test("server-renders the DELVE 3D editor shell", async () => {
+  const response = await render();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
+
+  const html = await response.text();
+  assert.match(html, /<title>DELVE — Personal Dungeon Studio<\/title>/i);
+  assert.match(html, /class="dungeon-canvas dungeon-viewport-3d/);
+  assert.match(html, /aria-label="Top-down camera"/);
+  assert.match(html, /aria-label="Isometric camera"/);
+  assert.match(html, /Smart walls/);
+  assert.match(html, /WebGL 3D/);
+  assert.match(html, /Middle drag pans/);
+  assert.match(html, /property="og:image" content="\/og\.png"/);
+});
+
+test("ships the renderer, editing workflows, and generated art", async () => {
+  const [viewport, page, floorAtlas, wallAtlas, socialCard] = await Promise.all([
+    readFile(new URL("../components/DungeonViewport3D.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    access(new URL("../public/assets/luminous-pbr-floor-atlas.png", import.meta.url)),
+    access(new URL("../public/assets/luminous-pbr-wall-atlas.png", import.meta.url)),
+    access(new URL("../public/og.png", import.meta.url)),
+  ]);
+
+  assert.equal(floorAtlas, undefined);
+  assert.equal(wallAtlas, undefined);
+  assert.equal(socialCard, undefined);
+  assert.match(viewport, /new THREE\.WebGLRenderer/);
+  assert.match(viewport, /preserveDrawingBuffer:\s*true/);
+  assert.match(viewport, /event\.button === 1/);
+  assert.match(viewport, /function updateWalls/);
+  assert.match(viewport, /luminous-pbr-floor-atlas\.png/);
+  assert.match(viewport, /luminous-pbr-wall-atlas\.png/);
+  assert.match(page, /schemaVersion:\s*2/);
+  assert.match(page, /3D view PNG/);
+  assert.match(page, /Top-down SVG/);
+  assert.match(page, /3D level OBJ/);
+  assert.match(page, /"selection", "room", "level", "dungeon"/);
+  assert.match(page, /Create linked level/);
+});

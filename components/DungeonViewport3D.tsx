@@ -1,0 +1,2019 @@
+"use client";
+
+import { useCallback, useEffect, useRef } from "react";
+import type {
+  DragEvent as ReactDragEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  WheelEvent as ReactWheelEvent,
+} from "react";
+import * as THREE from "three";
+
+import type { BiomeId, DungeonFloor, Tile } from "@/lib/dungeon";
+
+export type DungeonViewMode = "top" | "iso";
+export type WallVisibility = "auto" | "full" | "hidden";
+export type ViewportTool =
+  | "select"
+  | "floor"
+  | "room"
+  | "biome"
+  | "water"
+  | "lava"
+  | "elevation"
+  | "connector"
+  | "door"
+  | "feature"
+  | "pan"
+  | "erase";
+
+export interface HoveredTile {
+  index: number;
+  x: number;
+  y: number;
+  tile: Tile;
+}
+
+export interface DungeonViewport3DProps {
+  floor: DungeonFloor;
+  selected: ReadonlySet<number>;
+  tool: ViewportTool;
+  viewMode: DungeonViewMode;
+  wallVisibility: WallVisibility;
+  showGrid: boolean;
+  styles: string[];
+  brushRadius: number;
+  onSelectionChange: (selected: Set<number>) => void;
+  onPaint: (indices: number[]) => void;
+  onContextMenu: (state: { index: number; x: number; y: number }) => void;
+  onDropRoom: (templateId: string, x: number, y: number) => void;
+  onHoverChange: (hovered: HoveredTile | null) => void;
+  onCanvasReady: (canvas: HTMLCanvasElement | null) => void;
+  cameraCommand?: {
+    id: number;
+    type: "zoom-in" | "zoom-out" | "fit";
+  };
+  roomPreview?: {
+    width: number;
+    height: number;
+    shape: "rect" | "round" | "cross";
+  };
+  selectionMode?: "rectangle" | "room" | "connected";
+}
+
+const FLOOR_ATLAS_URL = "/assets/luminous-pbr-floor-atlas.png";
+const WALL_ATLAS_URL = "/assets/luminous-pbr-wall-atlas.png";
+const ELEVATION_STEP = 0.38;
+const TILE_DEPTH = 0.16;
+const WALL_HEIGHT = 1.18;
+const CAMERA_DISTANCE = 68;
+const MAX_FEATURE_LIGHTS = 12;
+
+const FLOOR_ATLAS_CELL: Record<BiomeId, number> = {
+  stone: 0,
+  cavern: 1,
+  moss: 2,
+  crystal: 3,
+  lava: 7,
+  swamp: 13,
+  ice: 12,
+};
+
+const BIOME_TINT: Record<BiomeId, string> = {
+  stone: "#d6d9e2",
+  cavern: "#aeb8ca",
+  moss: "#b0d0b6",
+  crystal: "#b8f4ff",
+  lava: "#d9b09a",
+  swamp: "#bbc7a9",
+  ice: "#d9f7ff",
+};
+
+const UP = new THREE.Vector3(0, 1, 0);
+const TOP_OFFSET = new THREE.Vector3(0, CAMERA_DISTANCE, 0);
+const ISO_OFFSET = new THREE.Vector3(1, 0.92, 1)
+  .normalize()
+  .multiplyScalar(CAMERA_DISTANCE);
+const TOP_QUATERNION = cameraQuaternionForOffset(
+  TOP_OFFSET,
+  new THREE.Vector3(0, 0, -1),
+);
+const ISO_QUATERNION = cameraQuaternionForOffset(
+  ISO_OFFSET,
+  new THREE.Vector3(0, 1, 0),
+);
+
+interface TileHit {
+  index: number;
+  x: number;
+  y: number;
+}
+
+interface WallRecord {
+  mesh: THREE.Mesh;
+  normal: THREE.Vector3;
+  bottom: number;
+  height: number;
+}
+
+interface AnimatedObject {
+  object: THREE.Object3D;
+  kind: "portal" | "crystal" | "flame" | "water";
+  phase: number;
+  baseY: number;
+}
+
+interface AnimatedMaterial {
+  material: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
+  kind: "water" | "lava";
+}
+
+interface SceneState {
+  canvas: HTMLCanvasElement;
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.OrthographicCamera;
+  raycaster: THREE.Raycaster;
+  floorAtlas: THREE.Texture;
+  wallAtlas: THREE.Texture;
+  worldRoot: THREE.Group | null;
+  selectionRoot: THREE.Group | null;
+  previewRoot: THREE.Group | null;
+  hoverRoot: THREE.Group;
+  pickMesh: THREE.InstancedMesh | null;
+  grid: THREE.GridHelper | null;
+  walls: WallRecord[];
+  animatedObjects: AnimatedObject[];
+  animatedMaterials: AnimatedMaterial[];
+  cameraTarget: THREE.Vector3;
+  viewBlend: number;
+  desiredViewBlend: number;
+  viewHeight: number;
+  fitHeight: number;
+  projectionDirty: boolean;
+  groundHeight: number;
+  hoveredIndex: number | null;
+  floorKey: string;
+  frameId: number;
+  resizeObserver: ResizeObserver;
+  lastFrameTime: number;
+  texturesReady: boolean;
+}
+
+interface PanDrag {
+  mode: "pan";
+  pointerId: number;
+  startTarget: THREE.Vector3;
+  startGround: THREE.Vector3;
+  camera: THREE.OrthographicCamera;
+}
+
+interface EditDrag {
+  mode: "paint" | "select" | "select-fixed";
+  pointerId: number;
+  startHit: TileHit;
+  lastHit: TileHit;
+  baseSelection: Set<number>;
+  painted: Set<number>;
+}
+
+type ActiveDrag = PanDrag | EditDrag;
+
+interface FeatureBuildContext {
+  materials: ReturnType<typeof createFeatureMaterials>;
+  geometries: Map<string, THREE.BufferGeometry>;
+  animations: AnimatedObject[];
+  lightCount: number;
+}
+
+export function DungeonViewport3D(props: DungeonViewport3DProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stateRef = useRef<SceneState | null>(null);
+  const dragRef = useRef<ActiveDrag | null>(null);
+  const keyboardIndexRef = useRef<number>(0);
+  const propsRef = useRef<DungeonViewport3DProps>(props);
+  const cameraCommandIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    propsRef.current = props;
+  }, [props]);
+
+  const rebuildSelection = useCallback((selection: ReadonlySet<number>) => {
+    const state = stateRef.current;
+    if (!state) return;
+    syncSelectionRoot(state, propsRef.current.floor, selection);
+  }, []);
+
+  const publishSelection = useCallback(
+    (selection: Set<number>) => {
+      rebuildSelection(selection);
+      propsRef.current.onSelectionChange(selection);
+    },
+    [rebuildSelection],
+  );
+
+  const setHoveredIndex = useCallback((index: number | null) => {
+    const state = stateRef.current;
+    if (!state || state.hoveredIndex === index) return;
+    state.hoveredIndex = index;
+    const floor = propsRef.current.floor;
+    if (index === null || !floor.tiles[index]) {
+      state.hoverRoot.visible = false;
+      propsRef.current.onHoverChange(null);
+      syncRoomPreviewRoot(state, floor, null, propsRef.current);
+      return;
+    }
+    const x = index % floor.width;
+    const y = Math.floor(index / floor.width);
+    const surface = tileSurfaceY(floor.tiles[index], state.groundHeight);
+    state.hoverRoot.visible = true;
+    state.hoverRoot.position.set(
+      tileWorldX(x, floor.width),
+      surface + 0.055,
+      tileWorldZ(y, floor.height),
+    );
+    propsRef.current.onHoverChange({ index, x, y, tile: floor.tiles[index] });
+    syncRoomPreviewRoot(state, floor, index, propsRef.current);
+  }, []);
+
+  const hitFromClient = useCallback((clientX: number, clientY: number) => {
+    const state = stateRef.current;
+    if (!state?.pickMesh) return null;
+    return raycastTile(state, clientX, clientY, propsRef.current.floor);
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: "high-performance",
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.setClearColor(0x04080c, 1);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x04080c);
+    scene.fog = new THREE.FogExp2(0x04080c, 0.024);
+
+    const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 220);
+    const initialBlend = propsRef.current.viewMode === "iso" ? 1 : 0;
+    camera.position.copy(
+      initialBlend === 1 ? ISO_OFFSET : TOP_OFFSET,
+    );
+    camera.quaternion.copy(
+      initialBlend === 1 ? ISO_QUATERNION : TOP_QUATERNION,
+    );
+
+    const hemisphere = new THREE.HemisphereLight(0x8ed8e8, 0x101318, 1.45);
+    scene.add(hemisphere);
+    const ambient = new THREE.AmbientLight(0x71818f, 0.36);
+    scene.add(ambient);
+    const keyLight = new THREE.DirectionalLight(0xd8f8ff, 2.25);
+    keyLight.position.set(-18, 30, 13);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.00035;
+    keyLight.shadow.normalBias = 0.035;
+    const shadowCamera = keyLight.shadow.camera;
+    shadowCamera.left = -42;
+    shadowCamera.right = 42;
+    shadowCamera.top = 42;
+    shadowCamera.bottom = -42;
+    shadowCamera.near = 1;
+    shadowCamera.far = 90;
+    scene.add(keyLight);
+    scene.add(keyLight.target);
+
+    const loader = new THREE.TextureLoader();
+    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const rebuildAfterTexturesLoad = () => {
+      if (
+        stateRef.current !== state ||
+        !floorAtlas.image ||
+        !wallAtlas.image
+      ) {
+        return;
+      }
+      state.texturesReady = true;
+      buildDungeonWorld(
+        state,
+        propsRef.current.floor,
+        propsRef.current.styles,
+        propsRef.current.showGrid,
+      );
+      syncSelectionRoot(state, propsRef.current.floor, propsRef.current.selected);
+      syncRoomPreviewRoot(
+        state,
+        propsRef.current.floor,
+        state.hoveredIndex,
+        propsRef.current,
+      );
+    };
+    const floorAtlas = loader.load(FLOOR_ATLAS_URL, rebuildAfterTexturesLoad);
+    const wallAtlas = loader.load(WALL_ATLAS_URL, rebuildAfterTexturesLoad);
+    floorAtlas.anisotropy = maxAnisotropy;
+    wallAtlas.anisotropy = maxAnisotropy;
+
+    const hoverRoot = createHoverRoot();
+    scene.add(hoverRoot);
+
+    const resizeObserver = new ResizeObserver(() => {
+      const state = stateRef.current;
+      if (!state) return;
+      resizeRenderer(state);
+      state.fitHeight = computeFitHeight(state, propsRef.current.floor);
+    });
+
+    const state: SceneState = {
+      canvas,
+      renderer,
+      scene,
+      camera,
+      raycaster: new THREE.Raycaster(),
+      floorAtlas,
+      wallAtlas,
+      worldRoot: null,
+      selectionRoot: null,
+      previewRoot: null,
+      hoverRoot,
+      pickMesh: null,
+      grid: null,
+      walls: [],
+      animatedObjects: [],
+      animatedMaterials: [],
+      cameraTarget: new THREE.Vector3(0, 0, 0),
+      viewBlend: initialBlend,
+      desiredViewBlend: initialBlend,
+      viewHeight: 30,
+      fitHeight: 30,
+      projectionDirty: true,
+      groundHeight: -0.45,
+      hoveredIndex: null,
+      floorKey: "",
+      frameId: 0,
+      resizeObserver,
+      lastFrameTime: performance.now(),
+      texturesReady: false,
+    };
+    stateRef.current = state;
+    resizeObserver.observe(canvas);
+    resizeRenderer(state);
+    state.fitHeight = computeFitHeight(state, propsRef.current.floor);
+    state.viewHeight = state.fitHeight;
+    state.projectionDirty = true;
+
+    const preventMiddleDefault = (event: MouseEvent) => {
+      if (event.button === 1) event.preventDefault();
+    };
+    canvas.addEventListener("mousedown", preventMiddleDefault, { passive: false });
+    canvas.addEventListener("auxclick", preventMiddleDefault, { passive: false });
+
+    const animate = (time: number) => {
+      const current = stateRef.current;
+      if (current !== state) return;
+      const delta = Math.min(0.05, Math.max(0, (time - state.lastFrameTime) / 1000));
+      state.lastFrameTime = time;
+      updateCamera(state, delta);
+      updateWalls(state, propsRef.current.wallVisibility);
+      updateAnimations(state, time * 0.001);
+      if (state.projectionDirty) resizeRenderer(state);
+      renderer.render(scene, camera);
+      state.frameId = requestAnimationFrame(animate);
+    };
+    state.frameId = requestAnimationFrame(animate);
+    propsRef.current.onCanvasReady(canvas);
+
+    return () => {
+      cancelAnimationFrame(state.frameId);
+      resizeObserver.disconnect();
+      canvas.removeEventListener("mousedown", preventMiddleDefault);
+      canvas.removeEventListener("auxclick", preventMiddleDefault);
+      if (state.worldRoot) disposeObjectTree(state.worldRoot);
+      if (state.selectionRoot) disposeObjectTree(state.selectionRoot);
+      if (state.previewRoot) disposeObjectTree(state.previewRoot);
+      disposeObjectTree(state.hoverRoot);
+      state.floorAtlas.dispose();
+      state.wallAtlas.dispose();
+      renderer.renderLists.dispose();
+      renderer.dispose();
+      scene.clear();
+      if (stateRef.current === state) stateRef.current = null;
+      propsRef.current.onCanvasReady(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (!state?.texturesReady) return;
+    const previousFloorKey = state.floorKey;
+    const hoveredIndex = state.hoveredIndex;
+    buildDungeonWorld(
+      state,
+      props.floor,
+      props.styles,
+      propsRef.current.showGrid,
+    );
+    const nextKeyboard = clampIndex(
+      keyboardIndexRef.current,
+      props.floor.tiles.length,
+      Math.floor(props.floor.height / 2) * props.floor.width +
+        Math.floor(props.floor.width / 2),
+    );
+    keyboardIndexRef.current = nextKeyboard;
+    if (previousFloorKey !== state.floorKey) {
+      setHoveredIndex(null);
+    } else if (hoveredIndex !== null) {
+      state.hoveredIndex = null;
+      setHoveredIndex(hoveredIndex);
+    }
+  }, [props.floor, props.styles, setHoveredIndex]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    state.desiredViewBlend = props.viewMode === "iso" ? 1 : 0;
+  }, [props.viewMode]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (state?.grid) state.grid.visible = props.showGrid;
+  }, [props.showGrid]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    syncSelectionRoot(state, props.floor, props.selected);
+  }, [props.floor, props.selected]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    syncRoomPreviewRoot(
+      state,
+      props.floor,
+      state.hoveredIndex,
+      propsRef.current,
+    );
+  }, [props.floor, props.roomPreview, props.tool]);
+
+  useEffect(() => {
+    const state = stateRef.current;
+    const command = props.cameraCommand;
+    if (!state || !command || cameraCommandIdRef.current === command.id) return;
+    cameraCommandIdRef.current = command.id;
+    if (command.type === "fit") {
+      state.fitHeight = computeFitHeight(state, props.floor);
+      state.viewHeight = state.fitHeight;
+      state.cameraTarget.set(0, 0, 0);
+    } else {
+      state.viewHeight = clamp(
+        state.viewHeight * (command.type === "zoom-in" ? 0.8 : 1.25),
+        4.5,
+        Math.max(140, state.fitHeight * 3),
+      );
+    }
+    state.projectionDirty = true;
+  }, [props.cameraCommand, props.floor]);
+
+  const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const middlePan = event.button === 1;
+    const leftPan = event.button === 0 && props.tool === "pan";
+    if (!middlePan && !leftPan && event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.setPointerCapture(event.pointerId);
+
+    const state = stateRef.current;
+    if (!state) return;
+    if (middlePan || leftPan) {
+      const panCamera = state.camera.clone();
+      panCamera.updateMatrixWorld(true);
+      const startGround = clientToGround(
+        state,
+        event.clientX,
+        event.clientY,
+        panCamera,
+      );
+      if (!startGround) return;
+      dragRef.current = {
+        mode: "pan",
+        pointerId: event.pointerId,
+        startTarget: state.cameraTarget.clone(),
+        startGround,
+        camera: panCamera,
+      };
+      return;
+    }
+
+    const hit = hitFromClient(event.clientX, event.clientY);
+    if (!hit) return;
+    setHoveredIndex(hit.index);
+    const baseSelection = event.shiftKey
+      ? new Set(props.selected)
+      : new Set<number>();
+    if (props.tool === "select") {
+      const selectionMode = props.selectionMode ?? "rectangle";
+      if (selectionMode !== "rectangle") {
+        publishSelection(
+          selectByMode(props.floor, hit, selectionMode, baseSelection),
+        );
+        dragRef.current = {
+          mode: "select-fixed",
+          pointerId: event.pointerId,
+          startHit: hit,
+          lastHit: hit,
+          baseSelection,
+          painted: new Set<number>(),
+        };
+        return;
+      }
+      const next = new Set(baseSelection);
+      next.add(hit.index);
+      publishSelection(next);
+      dragRef.current = {
+        mode: "select",
+        pointerId: event.pointerId,
+        startHit: hit,
+        lastHit: hit,
+        baseSelection,
+        painted: new Set<number>(),
+      };
+      return;
+    }
+
+    const drag: EditDrag = {
+      mode: "paint",
+      pointerId: event.pointerId,
+      startHit: hit,
+      lastHit: hit,
+      baseSelection,
+      painted: new Set<number>(),
+    };
+    dragRef.current = drag;
+    paintStroke(
+      props.floor,
+      hit,
+      hit,
+      brushSizeForTool(props.tool, props.brushRadius),
+      drag.painted,
+    );
+  };
+
+  const movePointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const state = stateRef.current;
+    if (!state) return;
+    const drag = dragRef.current;
+    if (drag?.mode === "pan") {
+      event.preventDefault();
+      const ground = clientToGround(
+        state,
+        event.clientX,
+        event.clientY,
+        drag.camera,
+      );
+      if (!ground) return;
+      state.cameraTarget
+        .copy(drag.startTarget)
+        .add(drag.startGround)
+        .sub(ground);
+      state.cameraTarget.y = 0;
+      clampCameraTarget(state.cameraTarget, props.floor);
+      return;
+    }
+
+    const hit = hitFromClient(event.clientX, event.clientY);
+    setHoveredIndex(hit?.index ?? null);
+    if (!drag || drag.mode === "select-fixed" || !hit) return;
+    if (hit.index === drag.lastHit.index) return;
+    if (drag.mode === "paint") {
+      paintStroke(
+        props.floor,
+        drag.lastHit,
+        hit,
+        brushSizeForTool(props.tool, props.brushRadius),
+        drag.painted,
+      );
+      drag.lastHit = hit;
+      return;
+    }
+
+    drag.lastHit = hit;
+    const next = new Set(drag.baseSelection);
+    const minimumX = Math.min(drag.startHit.x, hit.x);
+    const maximumX = Math.max(drag.startHit.x, hit.x);
+    const minimumY = Math.min(drag.startHit.y, hit.y);
+    const maximumY = Math.max(drag.startHit.y, hit.y);
+    for (let y = minimumY; y <= maximumY; y += 1) {
+      for (let x = minimumX; x <= maximumX; x += 1) {
+        next.add(y * props.floor.width + x);
+      }
+    }
+    publishSelection(next);
+  };
+
+  const endPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const openContextMenu = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const hit = hitFromClient(event.clientX, event.clientY);
+    if (!hit) return;
+    if (!props.selected.has(hit.index)) publishSelection(new Set([hit.index]));
+    props.onContextMenu({
+      index: hit.index,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  };
+
+  const roomDrop = (event: ReactDragEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const templateId =
+      event.dataTransfer.getData("application/x-delve-room") ||
+      event.dataTransfer.getData("text/plain");
+    if (!templateId) return;
+    const hit = hitFromClient(event.clientX, event.clientY);
+    if (hit) props.onDropRoom(templateId, hit.x, hit.y);
+  };
+
+  const wheelZoom = (event: ReactWheelEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const state = stateRef.current;
+    if (!state) return;
+    const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.0018);
+    state.viewHeight = clamp(
+      state.viewHeight * factor,
+      4.5,
+      Math.max(140, state.fitHeight * 3),
+    );
+    state.projectionDirty = true;
+  };
+
+  const keyboardControl = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    const state = stateRef.current;
+    if (!state) return;
+    const isArrow = [
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+    ].includes(event.key);
+    if (isArrow && props.tool === "pan") {
+      event.preventDefault();
+      const amount = state.viewHeight * 0.035;
+      state.cameraTarget.x +=
+        event.key === "ArrowLeft" ? -amount : event.key === "ArrowRight" ? amount : 0;
+      state.cameraTarget.z +=
+        event.key === "ArrowUp" ? -amount : event.key === "ArrowDown" ? amount : 0;
+      clampCameraTarget(state.cameraTarget, props.floor);
+      return;
+    }
+    if (isArrow) {
+      event.preventDefault();
+      const current = keyboardIndexRef.current;
+      const x = current % props.floor.width;
+      const y = Math.floor(current / props.floor.width);
+      const nextX = clamp(
+        x + (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0),
+        0,
+        props.floor.width - 1,
+      );
+      const nextY = clamp(
+        y + (event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0),
+        0,
+        props.floor.height - 1,
+      );
+      keyboardIndexRef.current = nextY * props.floor.width + nextX;
+      setHoveredIndex(keyboardIndexRef.current);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      const index = keyboardIndexRef.current;
+      const hit = {
+        index,
+        x: index % props.floor.width,
+        y: Math.floor(index / props.floor.width),
+      };
+      if (props.tool === "select") {
+        const base = event.shiftKey ? new Set(props.selected) : new Set<number>();
+        publishSelection(
+          selectByMode(
+            props.floor,
+            hit,
+            props.selectionMode ?? "rectangle",
+            base,
+          ),
+        );
+      } else if (props.tool !== "pan") {
+        props.onPaint(
+          brushIndices(
+            props.floor,
+            hit,
+            brushSizeForTool(props.tool, props.brushRadius),
+          ),
+        );
+      }
+      return;
+    }
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      state.viewHeight = Math.max(4.5, state.viewHeight * 0.8);
+      state.projectionDirty = true;
+      return;
+    }
+    if (event.key === "-") {
+      event.preventDefault();
+      state.viewHeight = Math.min(
+        Math.max(140, state.fitHeight * 3),
+        state.viewHeight * 1.25,
+      );
+      state.projectionDirty = true;
+      return;
+    }
+    if (event.key.toLowerCase() === "c") {
+      event.preventDefault();
+      const index = keyboardIndexRef.current;
+      const tile = props.floor.tiles[index];
+      if (!tile) return;
+      const world = new THREE.Vector3(
+        tileWorldX(index % props.floor.width, props.floor.width),
+        tileSurfaceY(tile, state.groundHeight),
+        tileWorldZ(Math.floor(index / props.floor.width), props.floor.height),
+      );
+      world.project(state.camera);
+      const rect = state.canvas.getBoundingClientRect();
+      props.onContextMenu({
+        index,
+        x: rect.left + (world.x * 0.5 + 0.5) * rect.width,
+        y: rect.top + (-world.y * 0.5 + 0.5) * rect.height,
+      });
+      return;
+    }
+    if (event.key === "Escape") {
+      publishSelection(new Set());
+      setHoveredIndex(null);
+    }
+  };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className={`dungeon-canvas dungeon-viewport-3d tool-${props.tool}`}
+      role="application"
+      tabIndex={0}
+      aria-label={`${props.floor.name} 3D dungeon editor. Arrow keys navigate, Enter applies the current tool, middle-mouse drag pans, and the wheel zooms.`}
+      style={{ display: "block", width: "100%", height: "100%", touchAction: "none" }}
+      onPointerDown={beginPointer}
+      onPointerMove={movePointer}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
+      onPointerLeave={() => {
+        if (!dragRef.current) setHoveredIndex(null);
+      }}
+      onContextMenu={openContextMenu}
+      onAuxClick={(event) => {
+        if (event.button === 1) event.preventDefault();
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={roomDrop}
+      onWheel={wheelZoom}
+      onKeyDown={keyboardControl}
+    />
+  );
+
+  function paintStroke(
+    floor: DungeonFloor,
+    from: TileHit,
+    to: TileHit,
+    radius: number,
+    painted: Set<number>,
+  ) {
+    const additions = new Set<number>();
+    for (const hit of tileLine(from, to)) {
+      for (const index of brushIndices(floor, hit, radius)) {
+        if (!painted.has(index)) additions.add(index);
+      }
+    }
+    if (additions.size === 0) return;
+    for (const index of additions) painted.add(index);
+    propsRef.current.onPaint([...additions]);
+  }
+}
+
+function buildDungeonWorld(
+  state: SceneState,
+  floor: DungeonFloor,
+  styles: readonly string[],
+  showGrid: boolean,
+) {
+  if (state.worldRoot) {
+    state.scene.remove(state.worldRoot);
+    disposeObjectTree(state.worldRoot);
+  }
+  const root = new THREE.Group();
+  root.name = `Dungeon ${floor.name}`;
+  state.scene.add(root);
+  state.worldRoot = root;
+  state.walls = [];
+  state.animatedObjects = [];
+  state.animatedMaterials = [];
+  state.pickMesh = null;
+  state.grid = null;
+
+  const elevations = floor.tiles
+    .filter((tile) => tile.kind !== "void")
+    .map((tile) => tile.elevation);
+  const minimumElevation = elevations.length ? Math.min(...elevations) : 0;
+  state.groundHeight = Math.min(-0.42, minimumElevation * ELEVATION_STEP - 0.4);
+
+  const mapSize = Math.max(floor.width, floor.height) + 20;
+  const groundMaterial = new THREE.MeshStandardMaterial({
+    color: 0x071014,
+    roughness: 0.96,
+    metalness: 0.02,
+  });
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(mapSize, mapSize),
+    groundMaterial,
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = state.groundHeight;
+  ground.receiveShadow = true;
+  root.add(ground);
+
+  const grid = new THREE.GridHelper(
+    Math.max(floor.width, floor.height) + 2,
+    Math.max(floor.width, floor.height) + 2,
+    0x287e83,
+    0x17373c,
+  );
+  grid.position.y = state.groundHeight + 0.018;
+  grid.material.transparent = true;
+  grid.material.opacity = 0.3;
+  grid.visible = showGrid;
+  root.add(grid);
+  state.grid = grid;
+
+  const styleSet = new Set(styles);
+  const floorGeometry = new THREE.BoxGeometry(0.94, TILE_DEPTH, 0.94);
+  const liquidGeometry = new THREE.BoxGeometry(0.94, 0.08, 0.94);
+  const floorGroups = new Map<
+    string,
+    { biome: BiomeId; kind: Tile["kind"]; indices: number[] }
+  >();
+  floor.tiles.forEach((tile, index) => {
+    if (tile.kind === "void") return;
+    const key = `${tile.kind}:${tile.biome}`;
+    const entry = floorGroups.get(key) ?? {
+      biome: tile.biome,
+      kind: tile.kind,
+      indices: [],
+    };
+    entry.indices.push(index);
+    floorGroups.set(key, entry);
+  });
+
+  const ownedMaterials: THREE.Material[] = [groundMaterial];
+  for (const entry of floorGroups.values()) {
+    const material = createFloorMaterial(
+      state.floorAtlas,
+      entry.biome,
+      entry.kind,
+      styleSet,
+    );
+    ownedMaterials.push(material);
+    if (entry.kind === "water" || entry.kind === "lava") {
+      state.animatedMaterials.push({
+        material,
+        kind: entry.kind,
+      });
+    }
+    const mesh = new THREE.InstancedMesh(
+      entry.kind === "water" || entry.kind === "lava"
+        ? liquidGeometry
+        : floorGeometry,
+      material,
+      entry.indices.length,
+    );
+    mesh.name = `${entry.biome} ${entry.kind} tiles`;
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    entry.indices.forEach((index, instanceIndex) => {
+      const tile = floor.tiles[index];
+      const x = index % floor.width;
+      const y = Math.floor(index / floor.width);
+      const top = tile.elevation * ELEVATION_STEP;
+      const depth = tile.kind === "water" || tile.kind === "lava" ? 0.08 : TILE_DEPTH;
+      const broken = !tile.connected;
+      quaternion.setFromEuler(
+        new THREE.Euler(
+          broken ? ((index % 3) - 1) * 0.018 : 0,
+          broken ? (index % 4) * 0.08 : 0,
+          broken ? (((index * 7) % 3) - 1) * 0.018 : 0,
+        ),
+      );
+      scale.set(broken ? 0.9 : 1, 1, broken ? 0.9 : 1);
+      matrix.compose(
+        new THREE.Vector3(
+          tileWorldX(x, floor.width),
+          top - depth / 2 + (tile.kind === "water" ? 0.025 : tile.kind === "lava" ? 0.035 : 0),
+          tileWorldZ(y, floor.height),
+        ),
+        quaternion,
+        scale,
+      );
+      mesh.setMatrixAt(instanceIndex, matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = entry.kind === "floor";
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  }
+
+  const pickGeometry = new THREE.BoxGeometry(0.98, 0.025, 0.98);
+  const pickMaterial = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  pickMaterial.colorWrite = false;
+  ownedMaterials.push(pickMaterial);
+  const pickMesh = new THREE.InstancedMesh(
+    pickGeometry,
+    pickMaterial,
+    floor.tiles.length,
+  );
+  const pickMatrix = new THREE.Matrix4();
+  floor.tiles.forEach((tile, index) => {
+    const x = index % floor.width;
+    const y = Math.floor(index / floor.width);
+    pickMatrix.makeTranslation(
+      tileWorldX(x, floor.width),
+      tileSurfaceY(tile, state.groundHeight) + 0.018,
+      tileWorldZ(y, floor.height),
+    );
+    pickMesh.setMatrixAt(index, pickMatrix);
+  });
+  pickMesh.instanceMatrix.needsUpdate = true;
+  pickMesh.computeBoundingSphere();
+  pickMesh.name = "Tile interaction surface";
+  pickMesh.renderOrder = -10;
+  root.add(pickMesh);
+  state.pickMesh = pickMesh;
+
+  buildWalls(state, root, floor, styleSet, ownedMaterials);
+
+  const featureContext: FeatureBuildContext = {
+    materials: createFeatureMaterials(),
+    geometries: new Map(),
+    animations: state.animatedObjects,
+    lightCount: 0,
+  };
+  ownedMaterials.push(...Object.values(featureContext.materials));
+  floor.tiles.forEach((tile, index) => {
+    if (tile.kind === "void" || !tile.feature) return;
+    const feature = createFeatureModel(tile.feature, featureContext, index);
+    const x = index % floor.width;
+    const y = Math.floor(index / floor.width);
+    feature.position.set(
+      tileWorldX(x, floor.width),
+      tile.elevation * ELEVATION_STEP + 0.01,
+      tileWorldZ(y, floor.height),
+    );
+    feature.rotation.y = ((index * 13) % 4) * (Math.PI / 2);
+    root.add(feature);
+    const glow = feature.userData.glow as
+      | { color: number; intensity: number; distance: number }
+      | undefined;
+    if (glow && featureContext.lightCount < MAX_FEATURE_LIGHTS) {
+      const light = new THREE.PointLight(
+        glow.color,
+        glow.intensity,
+        glow.distance,
+        2,
+      );
+      light.position.set(feature.position.x, feature.position.y + 0.65, feature.position.z);
+      root.add(light);
+      featureContext.lightCount += 1;
+    }
+  });
+
+  root.userData.ownedMaterials = ownedMaterials;
+  root.userData.ownedGeometries = [...featureContext.geometries.values()];
+
+  const floorKey = `${floor.id}:${floor.width}:${floor.height}`;
+  state.fitHeight = computeFitHeight(state, floor);
+  if (floorKey !== state.floorKey) {
+    state.floorKey = floorKey;
+    state.cameraTarget.set(0, 0, 0);
+    state.viewHeight = state.fitHeight;
+    state.projectionDirty = true;
+  }
+}
+
+function buildWalls(
+  state: SceneState,
+  root: THREE.Group,
+  floor: DungeonFloor,
+  styles: ReadonlySet<string>,
+  ownedMaterials: THREE.Material[],
+) {
+  const wallXGeometry = new THREE.BoxGeometry(0.13, 1, 0.98);
+  const wallZGeometry = new THREE.BoxGeometry(0.98, 1, 0.13);
+  const materials = new Map<BiomeId, THREE.MeshStandardMaterial>();
+  const materialFor = (biome: BiomeId) => {
+    const current = materials.get(biome);
+    if (current) return current;
+    const material = createWallMaterial(state.wallAtlas, biome, styles);
+    materials.set(biome, material);
+    ownedMaterials.push(material);
+    return material;
+  };
+  const addWall = (
+    x: number,
+    z: number,
+    axis: "x" | "z",
+    normalX: number,
+    normalZ: number,
+    bottom: number,
+    height: number,
+    biome: BiomeId,
+  ) => {
+    const mesh = new THREE.Mesh(
+      axis === "x" ? wallXGeometry : wallZGeometry,
+      materialFor(biome),
+    );
+    mesh.position.set(x, bottom + height / 2, z);
+    mesh.scale.y = height;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    state.walls.push({
+      mesh,
+      normal: new THREE.Vector3(normalX, 0, normalZ),
+      bottom,
+      height,
+    });
+  };
+
+  floor.tiles.forEach((tile, index) => {
+    if (tile.kind === "void") return;
+    const x = index % floor.width;
+    const y = Math.floor(index / floor.width);
+    const worldX = tileWorldX(x, floor.width);
+    const worldZ = tileWorldZ(y, floor.height);
+    const top = tile.elevation * ELEVATION_STEP;
+    const neighbors = [
+      { x: x - 1, y, axis: "x" as const, dx: -0.5, dz: 0, nx: -1, nz: 0 },
+      { x: x + 1, y, axis: "x" as const, dx: 0.5, dz: 0, nx: 1, nz: 0 },
+      { x, y: y - 1, axis: "z" as const, dx: 0, dz: -0.5, nx: 0, nz: -1 },
+      { x, y: y + 1, axis: "z" as const, dx: 0, dz: 0.5, nx: 0, nz: 1 },
+    ];
+    for (const neighbor of neighbors) {
+      const outside =
+        neighbor.x < 0 ||
+        neighbor.y < 0 ||
+        neighbor.x >= floor.width ||
+        neighbor.y >= floor.height;
+      const neighborTile = outside
+        ? undefined
+        : floor.tiles[neighbor.y * floor.width + neighbor.x];
+      if (neighborTile?.kind !== "void" && neighborTile) continue;
+      addWall(
+        worldX + neighbor.dx,
+        worldZ + neighbor.dz,
+        neighbor.axis,
+        neighbor.nx,
+        neighbor.nz,
+        top,
+        WALL_HEIGHT,
+        tile.biome,
+      );
+    }
+
+    for (const [neighborX, neighborY, axis] of [
+      [x + 1, y, "x"],
+      [x, y + 1, "z"],
+    ] as const) {
+      if (neighborX >= floor.width || neighborY >= floor.height) continue;
+      const neighbor = floor.tiles[neighborY * floor.width + neighborX];
+      if (neighbor.kind === "void" || neighbor.elevation === tile.elevation) continue;
+      const neighborTop = neighbor.elevation * ELEVATION_STEP;
+      const currentHigher = top > neighborTop;
+      const bottom = Math.min(top, neighborTop);
+      const height = Math.abs(top - neighborTop);
+      addWall(
+        worldX + (axis === "x" ? 0.5 : 0),
+        worldZ + (axis === "z" ? 0.5 : 0),
+        axis,
+        axis === "x" ? (currentHigher ? 1 : -1) : 0,
+        axis === "z" ? (currentHigher ? 1 : -1) : 0,
+        bottom,
+        height,
+        currentHigher ? tile.biome : neighbor.biome,
+      );
+    }
+  });
+}
+
+function createFloorMaterial(
+  atlas: THREE.Texture,
+  biome: BiomeId,
+  kind: Tile["kind"],
+  styles: ReadonlySet<string>,
+) {
+  const cell =
+    kind === "water" ? 5 : kind === "lava" ? 7 : FLOOR_ATLAS_CELL[biome];
+  const map = atlasSlice(atlas, cell, true);
+  const bumpMap = atlasSlice(atlas, cell, false);
+  if (kind === "water") {
+    return new THREE.MeshPhysicalMaterial({
+      color: 0x5ccbd6,
+      map,
+      bumpMap,
+      bumpScale: 0.08,
+      transparent: true,
+      opacity: 0.8,
+      roughness: 0.2,
+      metalness: 0.03,
+      transmission: 0.12,
+      thickness: 0.18,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.18,
+      depthWrite: true,
+    });
+  }
+  if (kind === "lava") {
+    return new THREE.MeshStandardMaterial({
+      color: 0xff7b3f,
+      map,
+      bumpMap,
+      bumpScale: 0.13,
+      emissive: 0xff2c08,
+      emissiveMap: map,
+      emissiveIntensity: 1.65,
+      roughness: 0.5,
+      metalness: 0.05,
+    });
+  }
+  const haunted = styles.has("Haunted");
+  return new THREE.MeshStandardMaterial({
+    color: new THREE.Color(BIOME_TINT[biome]).lerp(
+      new THREE.Color(0xa88dca),
+      haunted ? 0.13 : 0,
+    ),
+    map,
+    bumpMap,
+    bumpScale: styles.has("Dilapidated") ? 0.2 : 0.14,
+    roughness: styles.has("New") ? 0.58 : styles.has("Dilapidated") ? 0.94 : 0.8,
+    metalness: biome === "crystal" || biome === "ice" ? 0.13 : 0.03,
+    emissive: haunted ? 0x171029 : biome === "crystal" ? 0x08252b : 0x000000,
+    emissiveIntensity: haunted || biome === "crystal" ? 0.32 : 0,
+  });
+}
+
+function createWallMaterial(
+  atlas: THREE.Texture,
+  biome: BiomeId,
+  styles: ReadonlySet<string>,
+) {
+  const ancientCell: Partial<Record<BiomeId, number>> = {
+    stone: 8,
+    cavern: 9,
+    moss: 13,
+    crystal: 15,
+  };
+  const cell =
+    styles.has("Ancient") || styles.has("Dilapidated")
+      ? ancientCell[biome] ?? FLOOR_ATLAS_CELL[biome]
+      : FLOOR_ATLAS_CELL[biome];
+  const map = atlasSlice(atlas, cell, true);
+  const bumpMap = atlasSlice(atlas, cell, false);
+  return new THREE.MeshStandardMaterial({
+    color: BIOME_TINT[biome],
+    map,
+    bumpMap,
+    bumpScale: styles.has("Dilapidated") ? 0.24 : 0.17,
+    roughness: styles.has("New") ? 0.65 : 0.9,
+    metalness: biome === "crystal" ? 0.11 : 0.02,
+  });
+}
+
+function atlasSlice(atlas: THREE.Texture, cell: number, colorTexture: boolean) {
+  const texture = atlas.clone();
+  texture.colorSpace = colorTexture ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.repeat.set(0.25, 0.25);
+  texture.offset.set((cell % 4) * 0.25, (3 - Math.floor(cell / 4)) * 0.25);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createFeatureMaterials() {
+  const standard = (
+    color: THREE.ColorRepresentation,
+    roughness = 0.7,
+    metalness = 0.05,
+  ) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const glow = (color: THREE.ColorRepresentation, intensity = 2.3) =>
+    new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: intensity,
+      roughness: 0.28,
+      metalness: 0.08,
+    });
+  return {
+    stone: standard(0x7f8997, 0.92),
+    darkStone: standard(0x252c35, 0.98),
+    paleStone: standard(0xb1bbc5, 0.86),
+    wood: standard(0x70452d, 0.86),
+    darkWood: standard(0x3e261e, 0.92),
+    metal: standard(0x8f9ba4, 0.36, 0.74),
+    gold: standard(0xd1a341, 0.34, 0.68),
+    black: standard(0x020305, 1),
+    cyanGlow: glow(0x55e8e2, 2.45),
+    violetGlow: glow(0x9c6cff, 2.7),
+    emberGlow: glow(0xff522a, 3.15),
+    water: new THREE.MeshPhysicalMaterial({
+      color: 0x48cbd9,
+      emissive: 0x0a6674,
+      emissiveIntensity: 0.7,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.12,
+      transmission: 0.2,
+      clearcoat: 1,
+    }),
+  };
+}
+
+function createFeatureModel(
+  feature: NonNullable<Tile["feature"]>,
+  context: FeatureBuildContext,
+  index: number,
+) {
+  const group = new THREE.Group();
+  group.name = feature;
+  const m = context.materials;
+  const geometry = (key: string, factory: () => THREE.BufferGeometry) => {
+    let result = context.geometries.get(key);
+    if (!result) {
+      result = factory();
+      context.geometries.set(key, result);
+    }
+    return result;
+  };
+  const mesh = (
+    key: string,
+    factory: () => THREE.BufferGeometry,
+    material: THREE.Material,
+    position: [number, number, number],
+    rotation: [number, number, number] = [0, 0, 0],
+    scale: [number, number, number] = [1, 1, 1],
+  ) => {
+    const object = new THREE.Mesh(geometry(key, factory), material);
+    object.position.set(...position);
+    object.rotation.set(...rotation);
+    object.scale.set(...scale);
+    object.castShadow = true;
+    object.receiveShadow = true;
+    group.add(object);
+    return object;
+  };
+  const box = (
+    key: string,
+    size: [number, number, number],
+    material: THREE.Material,
+    position: [number, number, number],
+    rotation: [number, number, number] = [0, 0, 0],
+  ) =>
+    mesh(
+      `box:${key}`,
+      () => new THREE.BoxGeometry(...size),
+      material,
+      position,
+      rotation,
+    );
+
+  if (feature === "stairs-up" || feature === "stairs-down") {
+    for (let step = 0; step < 5; step += 1) {
+      const visualStep = feature === "stairs-up" ? step : 4 - step;
+      box(
+        `stair-${step}`,
+        [0.72, 0.07 + visualStep * 0.055, 0.16],
+        m.stone,
+        [0, 0.035 + visualStep * 0.0275, -0.32 + step * 0.16],
+      );
+    }
+    box("stair-rail", [0.06, 0.26, 0.78], m.metal, [-0.4, 0.16, 0]);
+    box("stair-rail", [0.06, 0.26, 0.78], m.metal, [0.4, 0.16, 0]);
+  } else if (feature === "ladder") {
+    for (const x of [-0.22, 0.22]) {
+      mesh(
+        "ladder-rail",
+        () => new THREE.CylinderGeometry(0.035, 0.045, 0.78, 8),
+        m.wood,
+        [x, 0.42, 0.2],
+        [0.12, 0, 0],
+      );
+    }
+    for (let rung = 0; rung < 5; rung += 1) {
+      mesh(
+        "ladder-rung",
+        () => new THREE.CylinderGeometry(0.025, 0.025, 0.46, 8),
+        m.metal,
+        [0, 0.17 + rung * 0.13, 0.2],
+        [0, 0, Math.PI / 2],
+      );
+    }
+  } else if (feature === "hole") {
+    mesh(
+      "hole-disc",
+      () => new THREE.CylinderGeometry(0.31, 0.34, 0.035, 24),
+      m.black,
+      [0, 0.02, 0],
+    );
+    mesh(
+      "hole-ring",
+      () => new THREE.TorusGeometry(0.33, 0.055, 8, 24),
+      m.darkStone,
+      [0, 0.05, 0],
+      [Math.PI / 2, 0, 0],
+    );
+  } else if (feature === "portal") {
+    box("portal-base", [0.24, 0.15, 0.24], m.stone, [-0.31, 0.075, 0]);
+    box("portal-base", [0.24, 0.15, 0.24], m.stone, [0.31, 0.075, 0]);
+    const ring = mesh(
+      "portal-ring",
+      () => new THREE.TorusGeometry(0.31, 0.07, 9, 32),
+      m.violetGlow,
+      [0, 0.48, 0],
+    );
+    const portalSurfaceMaterial = m.cyanGlow.clone();
+    portalSurfaceMaterial.transparent = true;
+    portalSurfaceMaterial.opacity = 0.42;
+    portalSurfaceMaterial.depthWrite = false;
+    portalSurfaceMaterial.side = THREE.DoubleSide;
+    mesh(
+      "portal-disc",
+      () => new THREE.CircleGeometry(0.27, 28),
+      portalSurfaceMaterial,
+      [0, 0.48, 0.005],
+      [0, 0, 0],
+      [1, 1, 0.15],
+    );
+    (ring.material as THREE.MeshStandardMaterial).transparent = false;
+    context.animations.push({
+      object: ring,
+      kind: "portal",
+      phase: index * 0.31,
+      baseY: ring.position.y,
+    });
+    group.userData.glow = { color: 0x9b69ff, intensity: 2.4, distance: 5.5 };
+  } else if (feature === "arch") {
+    box("arch-pillar", [0.16, 0.52, 0.18], m.stone, [-0.3, 0.26, 0]);
+    box("arch-pillar", [0.16, 0.52, 0.18], m.stone, [0.3, 0.26, 0]);
+    mesh(
+      "arch-curve",
+      () => new THREE.TorusGeometry(0.3, 0.08, 8, 22, Math.PI),
+      m.stone,
+      [0, 0.52, 0],
+    );
+  } else if (feature === "door") {
+    box("door-frame-side", [0.13, 0.7, 0.13], m.stone, [-0.32, 0.35, 0]);
+    box("door-frame-side", [0.13, 0.7, 0.13], m.stone, [0.32, 0.35, 0]);
+    box("door-frame-top", [0.76, 0.13, 0.16], m.stone, [0, 0.73, 0]);
+    box("door-slab", [0.52, 0.62, 0.08], m.wood, [0, 0.31, 0]);
+    for (const x of [-0.2, 0, 0.2]) {
+      box("door-band", [0.035, 0.58, 0.095], m.metal, [x, 0.31, 0]);
+    }
+    mesh(
+      "door-knob",
+      () => new THREE.SphereGeometry(0.045, 10, 8),
+      m.gold,
+      [0.16, 0.34, -0.065],
+    );
+  } else if (feature === "altar") {
+    box("altar-step-a", [0.72, 0.1, 0.58], m.darkStone, [0, 0.05, 0]);
+    box("altar-step-b", [0.6, 0.12, 0.45], m.stone, [0, 0.15, 0]);
+    box("altar-slab", [0.66, 0.14, 0.5], m.paleStone, [0, 0.28, 0]);
+    const rune = mesh(
+      "altar-rune",
+      () => new THREE.TorusGeometry(0.13, 0.025, 6, 18),
+      m.violetGlow,
+      [0, 0.365, 0],
+      [Math.PI / 2, 0, 0],
+    );
+    context.animations.push({ object: rune, kind: "portal", phase: index, baseY: rune.position.y });
+    group.userData.glow = { color: 0x8c6cff, intensity: 1.25, distance: 3.5 };
+  } else if (feature === "crystal") {
+    const crystals = [
+      [-0.17, 0.27, 0.05, 0.48, -0.14] as const,
+      [0.06, 0.34, -0.02, 0.65, 0.08] as const,
+      [0.22, 0.21, 0.11, 0.38, 0.2] as const,
+      [-0.02, 0.16, 0.2, 0.28, -0.08] as const,
+    ];
+    for (const [x, y, z, height, tilt] of crystals) {
+      const crystal = mesh(
+        `crystal-${height}`,
+        () => new THREE.ConeGeometry(0.11, height, 5),
+        m.cyanGlow,
+        [x, y, z],
+        [tilt, 0, -tilt * 0.7],
+      );
+      context.animations.push({
+        object: crystal,
+        kind: "crystal",
+        phase: index * 0.27 + x,
+        baseY: y,
+      });
+    }
+    group.userData.glow = { color: 0x42e8e5, intensity: 1.85, distance: 4.2 };
+  } else if (feature === "brazier") {
+    for (const x of [-0.16, 0.16]) {
+      box("brazier-leg", [0.06, 0.28, 0.06], m.metal, [x, 0.15, 0]);
+    }
+    mesh(
+      "brazier-bowl",
+      () => new THREE.CylinderGeometry(0.22, 0.13, 0.13, 10),
+      m.metal,
+      [0, 0.31, 0],
+    );
+    const flame = mesh(
+      "brazier-flame",
+      () => new THREE.ConeGeometry(0.12, 0.3, 8),
+      m.emberGlow,
+      [0, 0.52, 0],
+    );
+    context.animations.push({ object: flame, kind: "flame", phase: index, baseY: 0.52 });
+    group.userData.glow = { color: 0xff552d, intensity: 2.5, distance: 5 };
+  } else if (feature === "fountain") {
+    mesh(
+      "fountain-base",
+      () => new THREE.CylinderGeometry(0.38, 0.42, 0.14, 18),
+      m.stone,
+      [0, 0.07, 0],
+    );
+    mesh(
+      "fountain-water",
+      () => new THREE.CylinderGeometry(0.32, 0.32, 0.025, 18),
+      m.water,
+      [0, 0.15, 0],
+    );
+    mesh(
+      "fountain-column",
+      () => new THREE.CylinderGeometry(0.07, 0.11, 0.36, 10),
+      m.paleStone,
+      [0, 0.33, 0],
+    );
+    const water = mesh(
+      "fountain-spray",
+      () => new THREE.SphereGeometry(0.1, 12, 8),
+      m.water,
+      [0, 0.57, 0],
+      [0, 0, 0],
+      [1, 1.4, 1],
+    );
+    context.animations.push({ object: water, kind: "water", phase: index, baseY: 0.57 });
+    group.userData.glow = { color: 0x3ac8d6, intensity: 0.9, distance: 3.2 };
+  } else if (feature === "treasure") {
+    box("chest-base", [0.56, 0.28, 0.38], m.darkWood, [0, 0.16, 0]);
+    box("chest-lid", [0.58, 0.18, 0.4], m.wood, [0, 0.37, 0], [-0.12, 0, 0]);
+    for (const x of [-0.22, 0.22]) {
+      box("chest-band", [0.055, 0.48, 0.42], m.gold, [x, 0.25, 0]);
+    }
+    box("chest-lock", [0.11, 0.14, 0.045], m.gold, [0, 0.28, -0.215]);
+  } else if (feature === "pillar") {
+    mesh(
+      "pillar-base",
+      () => new THREE.CylinderGeometry(0.29, 0.34, 0.12, 12),
+      m.stone,
+      [0, 0.06, 0],
+    );
+    mesh(
+      "pillar-shaft",
+      () => new THREE.CylinderGeometry(0.17, 0.21, 0.7, 12),
+      m.paleStone,
+      [0, 0.47, 0],
+    );
+    mesh(
+      "pillar-capital",
+      () => new THREE.CylinderGeometry(0.32, 0.24, 0.16, 12),
+      m.stone,
+      [0, 0.9, 0],
+    );
+  } else if (feature === "bridge") {
+    for (let plank = -2; plank <= 2; plank += 1) {
+      box(
+        "bridge-plank",
+        [0.86, 0.07, 0.15],
+        plank % 2 === 0 ? m.wood : m.darkWood,
+        [0, 0.06 + Math.abs(plank % 2) * 0.015, plank * 0.18],
+        [0, plank * 0.012, 0],
+      );
+    }
+    for (const x of [-0.43, 0.43]) {
+      box("bridge-rail", [0.035, 0.2, 0.9], m.metal, [x, 0.18, 0]);
+    }
+  } else if (feature === "trap") {
+    box("trap-plate", [0.72, 0.035, 0.72], m.darkStone, [0, 0.025, 0]);
+    for (const [x, z] of [
+      [-0.22, -0.22], [0, -0.22], [0.22, -0.22],
+      [-0.22, 0], [0, 0], [0.22, 0],
+      [-0.22, 0.22], [0, 0.22], [0.22, 0.22],
+    ] as const) {
+      mesh(
+        "trap-spike",
+        () => new THREE.ConeGeometry(0.045, 0.24, 6),
+        m.metal,
+        [x, 0.15, z],
+      );
+    }
+  }
+
+  return group;
+}
+
+function createHoverRoot() {
+  const root = new THREE.Group();
+  root.name = "Hovered tile";
+  const geometry = new THREE.BoxGeometry(0.98, 0.035, 0.98);
+  const fill = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({
+      color: 0x6affee,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    }),
+  );
+  fill.renderOrder = 20;
+  root.add(fill);
+  const outline = new THREE.LineSegments(
+    new THREE.EdgesGeometry(geometry),
+    new THREE.LineBasicMaterial({
+      color: 0x8ffff4,
+      transparent: true,
+      opacity: 0.95,
+    }),
+  );
+  outline.renderOrder = 21;
+  root.add(outline);
+  root.visible = false;
+  return root;
+}
+
+function syncSelectionRoot(
+  state: SceneState,
+  floor: DungeonFloor,
+  selected: ReadonlySet<number>,
+) {
+  if (state.selectionRoot) {
+    state.scene.remove(state.selectionRoot);
+    disposeObjectTree(state.selectionRoot);
+  }
+  const root = new THREE.Group();
+  root.name = "Selection overlays";
+  state.scene.add(root);
+  state.selectionRoot = root;
+  const indices = [...selected].filter(
+    (index) => Number.isInteger(index) && index >= 0 && index < floor.tiles.length,
+  );
+  if (indices.length === 0) return;
+  const geometry = new THREE.BoxGeometry(0.9, 0.038, 0.9);
+  const fillMaterial = new THREE.MeshBasicMaterial({
+    color: 0x56e4dd,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  const outlineMaterial = new THREE.MeshBasicMaterial({
+    color: 0xc7fffb,
+    transparent: true,
+    opacity: 0.82,
+    wireframe: true,
+    depthWrite: false,
+  });
+  const fill = new THREE.InstancedMesh(geometry, fillMaterial, indices.length);
+  const outline = new THREE.InstancedMesh(geometry, outlineMaterial, indices.length);
+  const matrix = new THREE.Matrix4();
+  indices.forEach((index, instanceIndex) => {
+    const x = index % floor.width;
+    const y = Math.floor(index / floor.width);
+    matrix.makeTranslation(
+      tileWorldX(x, floor.width),
+      tileSurfaceY(floor.tiles[index], state.groundHeight) + 0.06,
+      tileWorldZ(y, floor.height),
+    );
+    fill.setMatrixAt(instanceIndex, matrix);
+    outline.setMatrixAt(instanceIndex, matrix);
+  });
+  fill.instanceMatrix.needsUpdate = true;
+  outline.instanceMatrix.needsUpdate = true;
+  fill.renderOrder = 12;
+  outline.renderOrder = 13;
+  root.add(fill, outline);
+}
+
+function syncRoomPreviewRoot(
+  state: SceneState,
+  floor: DungeonFloor,
+  hoveredIndex: number | null,
+  props: DungeonViewport3DProps,
+) {
+  if (state.previewRoot) {
+    state.scene.remove(state.previewRoot);
+    disposeObjectTree(state.previewRoot);
+    state.previewRoot = null;
+  }
+  if (props.tool !== "room" || !props.roomPreview || hoveredIndex === null) return;
+  const preview = props.roomPreview;
+  const centerX = hoveredIndex % floor.width;
+  const centerY = Math.floor(hoveredIndex / floor.width);
+  const startX = centerX - Math.floor(preview.width / 2);
+  const startY = centerY - Math.floor(preview.height / 2);
+  const cells: Array<{ x: number; y: number }> = [];
+  let valid = true;
+  for (let y = 0; y < preview.height; y += 1) {
+    for (let x = 0; x < preview.width; x += 1) {
+      if (!insidePreviewShape(x, y, preview.width, preview.height, preview.shape)) continue;
+      const mapX = startX + x;
+      const mapY = startY + y;
+      cells.push({ x: mapX, y: mapY });
+      if (mapX < 0 || mapY < 0 || mapX >= floor.width || mapY >= floor.height) valid = false;
+    }
+  }
+  const root = new THREE.Group();
+  root.name = "Room placement preview";
+  const material = new THREE.MeshBasicMaterial({
+    color: valid ? 0x52e4d6 : 0xff5f63,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  const mesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.9, 0.045, 0.9),
+    material,
+    cells.length,
+  );
+  const matrix = new THREE.Matrix4();
+  cells.forEach((cell, instanceIndex) => {
+    const inside =
+      cell.x >= 0 && cell.y >= 0 && cell.x < floor.width && cell.y < floor.height;
+    const tile = inside ? floor.tiles[cell.y * floor.width + cell.x] : undefined;
+    matrix.makeTranslation(
+      tileWorldX(cell.x, floor.width),
+      tile ? tileSurfaceY(tile, state.groundHeight) + 0.085 : state.groundHeight + 0.085,
+      tileWorldZ(cell.y, floor.height),
+    );
+    mesh.setMatrixAt(instanceIndex, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.renderOrder = 18;
+  root.add(mesh);
+  state.scene.add(root);
+  state.previewRoot = root;
+}
+
+function updateCamera(state: SceneState, delta: number) {
+  const difference = state.desiredViewBlend - state.viewBlend;
+  if (Math.abs(difference) < 0.0001) {
+    state.viewBlend = state.desiredViewBlend;
+  } else {
+    state.viewBlend += difference * (1 - Math.exp(-delta * 8.5));
+  }
+  const blend = smoothstep(state.viewBlend);
+  const offset = TOP_OFFSET.clone().lerp(ISO_OFFSET, blend);
+  state.camera.position.copy(state.cameraTarget).add(offset);
+  state.camera.quaternion.slerpQuaternions(
+    TOP_QUATERNION,
+    ISO_QUATERNION,
+    blend,
+  );
+  state.camera.updateMatrixWorld();
+}
+
+function updateWalls(state: SceneState, visibility: WallVisibility) {
+  const topPlanScale = 0.35;
+  const heightScale = THREE.MathUtils.lerp(topPlanScale, 1, smoothstep(state.viewBlend));
+  const toCamera = state.camera.position.clone().sub(state.cameraTarget);
+  toCamera.y = 0;
+  if (toCamera.lengthSq() > 0.0001) toCamera.normalize();
+  for (const wall of state.walls) {
+    wall.mesh.scale.y = wall.height * heightScale;
+    wall.mesh.position.y = wall.bottom + (wall.height * heightScale) / 2;
+    if (visibility === "hidden") {
+      wall.mesh.visible = false;
+    } else if (visibility === "full") {
+      wall.mesh.visible = true;
+    } else if (state.viewBlend < 0.16) {
+      wall.mesh.visible = true;
+    } else {
+      wall.mesh.visible = wall.normal.dot(toCamera) <= 0.08;
+    }
+  }
+}
+
+function updateAnimations(state: SceneState, time: number) {
+  for (const animation of state.animatedObjects) {
+    const wave = Math.sin(time * 2.2 + animation.phase);
+    if (animation.kind === "portal") {
+      animation.object.rotation.z = time * 0.42 + animation.phase;
+    } else if (animation.kind === "crystal") {
+      animation.object.scale.y = 1 + wave * 0.025;
+      animation.object.position.y = animation.baseY + wave * 0.012;
+    } else if (animation.kind === "flame") {
+      animation.object.scale.set(1 - wave * 0.08, 1 + wave * 0.12, 1 - wave * 0.08);
+      animation.object.position.y = animation.baseY + wave * 0.018;
+    } else {
+      animation.object.position.y = animation.baseY + wave * 0.022;
+      animation.object.scale.x = 1 + wave * 0.06;
+      animation.object.scale.z = 1 + wave * 0.06;
+    }
+  }
+  for (const animation of state.animatedMaterials) {
+    if (animation.kind === "water" && animation.material instanceof THREE.MeshPhysicalMaterial) {
+      animation.material.opacity = 0.76 + Math.sin(time * 1.3) * 0.035;
+    } else if (animation.kind === "lava") {
+      animation.material.emissiveIntensity = 1.55 + Math.sin(time * 2.1) * 0.17;
+    }
+  }
+}
+
+function resizeRenderer(state: SceneState) {
+  const rect = state.canvas.getBoundingClientRect();
+  const width = Math.max(1, Math.floor(rect.width));
+  const height = Math.max(1, Math.floor(rect.height));
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  state.renderer.setPixelRatio(pixelRatio);
+  state.renderer.setSize(width, height, false);
+  const aspect = width / height;
+  state.camera.left = (-state.viewHeight * aspect) / 2;
+  state.camera.right = (state.viewHeight * aspect) / 2;
+  state.camera.top = state.viewHeight / 2;
+  state.camera.bottom = -state.viewHeight / 2;
+  state.camera.updateProjectionMatrix();
+  state.projectionDirty = false;
+}
+
+function computeFitHeight(state: SceneState, floor: DungeonFloor) {
+  const rect = state.canvas.getBoundingClientRect();
+  const aspect = Math.max(0.4, rect.width / Math.max(1, rect.height));
+  const topFit = Math.max(floor.height + 7, (floor.width + 7) / aspect);
+  const isoFit = Math.max(
+    (floor.width + floor.height) * 0.54,
+    ((floor.width + floor.height) * 0.72) / aspect,
+  );
+  return Math.max(10, topFit, isoFit);
+}
+
+function raycastTile(
+  state: SceneState,
+  clientX: number,
+  clientY: number,
+  floor: DungeonFloor,
+): TileHit | null {
+  if (!state.pickMesh) return null;
+  const rect = state.canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const pointer = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  state.raycaster.setFromCamera(pointer, state.camera);
+  const intersection = state.raycaster.intersectObject(state.pickMesh, false)[0];
+  const index = intersection?.instanceId;
+  if (index === undefined || index < 0 || index >= floor.tiles.length) return null;
+  return {
+    index,
+    x: index % floor.width,
+    y: Math.floor(index / floor.width),
+  };
+}
+
+function clientToGround(
+  state: SceneState,
+  clientX: number,
+  clientY: number,
+  camera: THREE.Camera,
+) {
+  const rect = state.canvas.getBoundingClientRect();
+  const pointer = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1,
+  );
+  state.raycaster.setFromCamera(pointer, camera);
+  return state.raycaster.ray.intersectPlane(
+    new THREE.Plane(UP, 0),
+    new THREE.Vector3(),
+  );
+}
+
+function brushIndices(floor: DungeonFloor, center: TileHit, brushRadius: number) {
+  const radius = Math.max(0, Math.round(brushRadius) - 1);
+  const result: number[] = [];
+  for (let offsetY = -radius; offsetY <= radius; offsetY += 1) {
+    for (let offsetX = -radius; offsetX <= radius; offsetX += 1) {
+      if (offsetX * offsetX + offsetY * offsetY > radius * radius) continue;
+      const x = center.x + offsetX;
+      const y = center.y + offsetY;
+      if (x < 0 || y < 0 || x >= floor.width || y >= floor.height) continue;
+      result.push(y * floor.width + x);
+    }
+  }
+  return result;
+}
+
+function brushSizeForTool(tool: ViewportTool, brushRadius: number) {
+  return tool === "room" || tool === "connector" ? 1 : brushRadius;
+}
+
+function tileLine(from: TileHit, to: TileHit) {
+  const result: TileHit[] = [];
+  let x = from.x;
+  let y = from.y;
+  const deltaX = Math.abs(to.x - from.x);
+  const deltaY = Math.abs(to.y - from.y);
+  const stepX = from.x < to.x ? 1 : -1;
+  const stepY = from.y < to.y ? 1 : -1;
+  let error = deltaX - deltaY;
+  while (true) {
+    result.push({ index: -1, x, y });
+    if (x === to.x && y === to.y) break;
+    const doubled = error * 2;
+    if (doubled > -deltaY) {
+      error -= deltaY;
+      x += stepX;
+    }
+    if (doubled < deltaX) {
+      error += deltaX;
+      y += stepY;
+    }
+  }
+  return result;
+}
+
+function selectByMode(
+  floor: DungeonFloor,
+  hit: TileHit,
+  mode: "rectangle" | "room" | "connected",
+  base: Set<number>,
+) {
+  const result = new Set(base);
+  const tile = floor.tiles[hit.index];
+  if (!tile) return result;
+  if (mode === "room") {
+    if (!tile.roomId) {
+      result.add(hit.index);
+      return result;
+    }
+    floor.tiles.forEach((candidate, index) => {
+      if (candidate.roomId === tile.roomId) result.add(index);
+    });
+    return result;
+  }
+  if (mode === "connected") {
+    if (tile.kind === "void") return result;
+    const queue = [hit.index];
+    const visited = new Set<number>();
+    while (queue.length) {
+      const index = queue.pop();
+      if (index === undefined || visited.has(index)) continue;
+      visited.add(index);
+      const candidate = floor.tiles[index];
+      if (
+        candidate.kind === "void" ||
+        candidate.kind !== tile.kind ||
+        candidate.biome !== tile.biome
+      ) {
+        continue;
+      }
+      result.add(index);
+      const x = index % floor.width;
+      const y = Math.floor(index / floor.width);
+      if (x > 0) queue.push(index - 1);
+      if (x < floor.width - 1) queue.push(index + 1);
+      if (y > 0) queue.push(index - floor.width);
+      if (y < floor.height - 1) queue.push(index + floor.width);
+    }
+    return result;
+  }
+  result.add(hit.index);
+  return result;
+}
+
+function insidePreviewShape(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  shape: "rect" | "round" | "cross",
+) {
+  if (shape === "rect") return true;
+  if (shape === "cross") {
+    const verticalWidth = Math.max(1, Math.ceil(width / 3));
+    const horizontalHeight = Math.max(1, Math.ceil(height / 3));
+    return (
+      Math.abs(x - (width - 1) / 2) < verticalWidth / 2 ||
+      Math.abs(y - (height - 1) / 2) < horizontalHeight / 2
+    );
+  }
+  const radiusX = Math.max(1, (width - 1) / 2);
+  const radiusY = Math.max(1, (height - 1) / 2);
+  const normalizedX = (x - (width - 1) / 2) / radiusX;
+  const normalizedY = (y - (height - 1) / 2) / radiusY;
+  return normalizedX * normalizedX + normalizedY * normalizedY <= 1.08;
+}
+
+function disposeObjectTree(root: THREE.Object3D) {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  root.traverse((object) => {
+    const renderable = object as THREE.Object3D & {
+      geometry?: THREE.BufferGeometry;
+      material?: THREE.Material | THREE.Material[];
+    };
+    if (renderable.geometry) geometries.add(renderable.geometry);
+    if (Array.isArray(renderable.material)) {
+      for (const material of renderable.material) materials.add(material);
+    } else if (renderable.material) {
+      materials.add(renderable.material);
+    }
+  });
+  for (const material of (root.userData.ownedMaterials ?? []) as THREE.Material[]) {
+    materials.add(material);
+  }
+  for (const geometry of (root.userData.ownedGeometries ?? []) as THREE.BufferGeometry[]) {
+    geometries.add(geometry);
+  }
+  for (const material of materials) {
+    for (const value of Object.values(material)) {
+      if (value instanceof THREE.Texture) textures.add(value);
+    }
+    material.dispose();
+  }
+  for (const texture of textures) texture.dispose();
+  for (const geometry of geometries) geometry.dispose();
+}
+
+function cameraQuaternionForOffset(offset: THREE.Vector3, up: THREE.Vector3) {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.copy(offset);
+  camera.up.copy(up);
+  camera.lookAt(0, 0, 0);
+  return camera.quaternion.clone();
+}
+
+function tileWorldX(x: number, width: number) {
+  return x - (width - 1) / 2;
+}
+
+function tileWorldZ(y: number, height: number) {
+  return y - (height - 1) / 2;
+}
+
+function tileSurfaceY(tile: Tile, groundHeight: number) {
+  return tile.kind === "void" ? groundHeight + 0.025 : tile.elevation * ELEVATION_STEP;
+}
+
+function clampCameraTarget(target: THREE.Vector3, floor: DungeonFloor) {
+  target.x = clamp(target.x, -floor.width / 2 - 8, floor.width / 2 + 8);
+  target.z = clamp(target.z, -floor.height / 2 - 8, floor.height / 2 + 8);
+}
+
+function clamp(value: number, minimum: number, maximum: number) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function smoothstep(value: number) {
+  const normalized = clamp(value, 0, 1);
+  return normalized * normalized * (3 - 2 * normalized);
+}
+
+function clampIndex(value: number, length: number, fallback: number) {
+  if (!Number.isInteger(value) || value < 0 || value >= length) return fallback;
+  return value;
+}
+
+export default DungeonViewport3D;

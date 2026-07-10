@@ -1,0 +1,56 @@
+import type { Metadata } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
+import "./globals.css";
+
+const geistSans = Geist({
+  variable: "--font-geist-sans",
+  subsets: ["latin"],
+});
+
+const geistMono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+});
+
+export const metadata: Metadata = {
+  title: "DELVE — Personal Dungeon Studio",
+  description:
+    "Generate, sculpt, connect, and export richly rendered multi-level 3D D&D dungeons from any seed.",
+  applicationName: "DELVE",
+  keywords: [
+    "D&D dungeon generator",
+    "battle map",
+    "dungeon editor",
+    "tabletop RPG",
+    "procedural map",
+  ],
+  openGraph: {
+    title: "DELVE — Personal Dungeon Studio",
+    description:
+      "A seed-based 3D dungeon studio with smart walls, biomes, water, elevation, linked levels, and manual editing.",
+    type: "website",
+    images: [{ url: "/og.png", width: 1586, height: 992, alt: "DELVE 3D dungeon editor" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "DELVE — Personal Dungeon Studio",
+    description:
+      "Generate and shape atmospheric multi-level 3D D&D dungeons.",
+    images: ["/og.png"],
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable}`}
+    >
+      <body className="antialiased">{children}</body>
+    </html>
+  );
+}

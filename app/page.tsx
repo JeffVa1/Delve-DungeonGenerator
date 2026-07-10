@@ -1,0 +1,3000 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, CSSProperties } from "react";
+import {
+  Box,
+  BrickWall,
+  Check,
+  ChevronDown,
+  CircleDot,
+  Columns3,
+  Copy,
+  Dices,
+  DoorOpen,
+  Droplets,
+  Eraser,
+  Eye,
+  FileJson,
+  Flame,
+  Gem,
+  Grid3X3,
+  Hand,
+  ImageDown,
+  Keyboard,
+  Layers3,
+  Link2,
+  MapPin,
+  Menu,
+  Minus,
+  Mountain,
+  MousePointer2,
+  Move3D,
+  PanelRightClose,
+  PanelRightOpen,
+  Paintbrush,
+  Plus,
+  Redo2,
+  RotateCw,
+  Shapes,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Upload,
+  WandSparkles,
+  Waves,
+  X,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import {
+  DungeonViewport3D,
+  type DungeonViewMode,
+  type HoveredTile,
+  type ViewportTool,
+  type WallVisibility,
+} from "@/components/DungeonViewport3D";
+import {
+  BIOMES,
+  ROOM_TEMPLATES,
+  generateDungeon,
+  paintTiles,
+  stampRoom,
+  tileIndex,
+} from "@/lib/dungeon";
+import type {
+  BiomeId,
+  Connector,
+  ConnectorKind,
+  DungeonFloor,
+  DungeonOptions,
+  RoomTemplate,
+  Tile,
+  TileKind,
+} from "@/lib/dungeon";
+
+type ToolGroupId = "navigate" | "layout" | "terrain" | "structure" | "features";
+type InspectorMode = "generate" | "context" | "library" | "levels";
+type SelectionMode = "rectangle" | "room" | "connected";
+type SelectionScope = "selection" | "room" | "level" | "dungeon";
+type ElevationMode = "absolute" | "raise" | "lower";
+type FeatureType =
+  | "altar"
+  | "crystal"
+  | "brazier"
+  | "fountain"
+  | "treasure"
+  | "pillar"
+  | "bridge"
+  | "trap";
+
+interface ProjectState {
+  options: DungeonOptions;
+  floors: DungeonFloor[];
+}
+
+interface HistoryEntry {
+  state: ProjectState;
+  label: string;
+}
+
+interface ContextMenuState {
+  index: number;
+  x: number;
+  y: number;
+}
+
+const DEFAULT_OPTIONS: DungeonOptions = {
+  seed: "7A3F-9C21-4B6E",
+  width: 42,
+  height: 28,
+  roomCount: 11,
+  levels: 3,
+  primaryBiome: "cavern",
+  styles: ["Ancient", "Dilapidated", "Crystal-grown"],
+  waterCoverage: 14,
+  naturalness: 62,
+};
+
+const INITIAL_PROJECT: ProjectState = {
+  options: DEFAULT_OPTIONS,
+  floors: generateDungeon(DEFAULT_OPTIONS),
+};
+
+const TOOL_GROUPS: Array<{
+  id: ToolGroupId;
+  label: string;
+  icon: LucideIcon;
+  tools: Array<{
+    id: ViewportTool;
+    label: string;
+    icon: LucideIcon;
+    shortcut: string;
+    hint: string;
+  }>;
+}> = [
+  {
+    id: "navigate",
+    label: "Navigate",
+    icon: MousePointer2,
+    tools: [
+      {
+        id: "select",
+        label: "Select",
+        icon: MousePointer2,
+        shortcut: "V",
+        hint: "Click or drag across tiles. Shift adds to the selection.",
+      },
+      {
+        id: "pan",
+        label: "Pan",
+        icon: Hand,
+        shortcut: "H",
+        hint: "Drag to pan. Middle mouse always pans from any tool.",
+      },
+    ],
+  },
+  {
+    id: "layout",
+    label: "Layout",
+    icon: Grid3X3,
+    tools: [
+      {
+        id: "floor",
+        label: "Floor brush",
+        icon: Grid3X3,
+        shortcut: "B",
+        hint: "Carve walkable floor with the active brush.",
+      },
+      {
+        id: "room",
+        label: "Room",
+        icon: Box,
+        shortcut: "R",
+        hint: "Choose a template, then click or drag it into the scene.",
+      },
+      {
+        id: "erase",
+        label: "Erase",
+        icon: Eraser,
+        shortcut: "X",
+        hint: "Return tiles to the void and clean linked features.",
+      },
+    ],
+  },
+  {
+    id: "terrain",
+    label: "Terrain",
+    icon: Mountain,
+    tools: [
+      {
+        id: "biome",
+        label: "Biome",
+        icon: Paintbrush,
+        shortcut: "T",
+        hint: "Paint biome materials onto tiles, rooms, or a whole level.",
+      },
+      {
+        id: "water",
+        label: "Water",
+        icon: Waves,
+        shortcut: "W",
+        hint: "Paint a connected reflective water surface.",
+      },
+      {
+        id: "lava",
+        label: "Lava",
+        icon: Flame,
+        shortcut: "L",
+        hint: "Paint emissive lava and volcanic stone.",
+      },
+      {
+        id: "elevation",
+        label: "Elevation",
+        icon: Mountain,
+        shortcut: "G",
+        hint: "Grade tiles up, down, or to an exact height.",
+      },
+    ],
+  },
+  {
+    id: "structure",
+    label: "Structure",
+    icon: BrickWall,
+    tools: [
+      {
+        id: "door",
+        label: "Door",
+        icon: DoorOpen,
+        shortcut: "D",
+        hint: "Place a clearly modeled door on a walkable tile.",
+      },
+      {
+        id: "connector",
+        label: "Level connector",
+        icon: Link2,
+        shortcut: "K",
+        hint: "Place a paired stair, ladder, hole, arch, or portal.",
+      },
+    ],
+  },
+  {
+    id: "features",
+    label: "Features",
+    icon: Shapes,
+    tools: [
+      {
+        id: "feature",
+        label: "Feature",
+        icon: Sparkles,
+        shortcut: "P",
+        hint: "Place readable 3D props such as altars, crystals, and traps.",
+      },
+    ],
+  },
+];
+
+const STYLE_GROUPS = [
+  { label: "Construction", values: ["Natural", "Man-made"] },
+  { label: "Age", values: ["New", "Old", "Ancient"] },
+  { label: "Condition", values: ["Pristine", "Dilapidated", "Flooded"] },
+  { label: "Atmosphere", values: ["Haunted", "Volcanic", "Crystal-grown"] },
+];
+
+const CONNECTOR_OPTIONS: Array<{ id: ConnectorKind; label: string }> = [
+  { id: "stairs-up", label: "Stairs up" },
+  { id: "stairs-down", label: "Stairs down" },
+  { id: "ladder", label: "Ladder" },
+  { id: "hole", label: "Open hole" },
+  { id: "portal", label: "Arcane portal" },
+  { id: "arch", label: "Stone arch" },
+];
+
+const FEATURES: Array<{
+  id: FeatureType;
+  label: string;
+  icon: LucideIcon;
+  description: string;
+}> = [
+  { id: "altar", label: "Altar", icon: Columns3, description: "Raised ritual stone" },
+  { id: "crystal", label: "Crystal", icon: Gem, description: "Luminous crystal cluster" },
+  { id: "brazier", label: "Brazier", icon: Flame, description: "Lit stone brazier" },
+  { id: "fountain", label: "Fountain", icon: Droplets, description: "Circular water feature" },
+  { id: "treasure", label: "Treasure", icon: Box, description: "Chest and valuables" },
+  { id: "pillar", label: "Pillars", icon: Columns3, description: "Structural column set" },
+  { id: "bridge", label: "Bridge", icon: Link2, description: "Raised crossing" },
+  { id: "trap", label: "Trap rune", icon: CircleDot, description: "Glowing floor trigger" },
+];
+
+const BIOME_BY_ID = Object.fromEntries(
+  BIOMES.map((biome) => [biome.id, biome]),
+) as Record<BiomeId, (typeof BIOMES)[number]>;
+
+const TOOL_BY_ID = Object.fromEntries(
+  TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool.id, tool])),
+) as Record<ViewportTool, (typeof TOOL_GROUPS)[number]["tools"][number]>;
+
+function clamp(value: number, minimum: number, maximum: number) {
+  return Math.min(maximum, Math.max(minimum, value));
+}
+
+function freshSeed() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const group = () =>
+    Array.from(
+      { length: 4 },
+      () => alphabet[Math.floor(Math.random() * alphabet.length)],
+    ).join("");
+  return group() + "-" + group() + "-" + group();
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function reciprocalConnector(kind: ConnectorKind): ConnectorKind {
+  if (kind === "stairs-up") return "stairs-down";
+  if (kind === "stairs-down") return "stairs-up";
+  return kind;
+}
+
+function reconcileFloor(floor: DungeonFloor): DungeonFloor {
+  const liveRoomIds = new Set(
+    floor.tiles.flatMap((tile) => (tile.roomId ? [tile.roomId] : [])),
+  );
+  return {
+    ...floor,
+    rooms: floor.rooms.filter((room) => liveRoomIds.has(room.id)),
+    connectors: floor.connectors.filter((connector) => {
+      const tile = floor.tiles[tileIndex(connector.x, connector.y, floor.width)];
+      return tile?.feature === connector.kind;
+    }),
+  };
+}
+
+function clearProjectIndices(
+  project: ProjectState,
+  sourceFloorIndex: number,
+  indices: readonly number[],
+  sourcePatch: Partial<Tile> = {
+    kind: "void",
+    elevation: 0,
+    feature: undefined,
+    roomId: undefined,
+  },
+): ProjectState {
+  const source = project.floors[sourceFloorIndex];
+  const selected = new Set(indices);
+  const removedLinks = source.connectors.filter((connector) =>
+    selected.has(tileIndex(connector.x, connector.y, source.width)),
+  );
+  const floors = project.floors.map((floor, indexOfFloor) => {
+    if (indexOfFloor === sourceFloorIndex) {
+      return reconcileFloor({
+        ...paintTiles(floor, indices, sourcePatch),
+        connectors: floor.connectors.filter(
+          (connector) =>
+            !selected.has(tileIndex(connector.x, connector.y, floor.width)),
+        ),
+      });
+    }
+
+    const reciprocalLinks = floor.connectors.filter((connector) =>
+      removedLinks.some(
+        (removed) =>
+          removed.targetFloorId === floor.id &&
+          connector.targetFloorId === source.id &&
+          connector.x === removed.x &&
+          connector.y === removed.y,
+      ),
+    );
+    if (!reciprocalLinks.length) return reconcileFloor(floor);
+    const reciprocalIndices = reciprocalLinks.map((connector) =>
+      tileIndex(connector.x, connector.y, floor.width),
+    );
+    return reconcileFloor({
+      ...paintTiles(floor, reciprocalIndices, { feature: undefined }),
+      connectors: floor.connectors.filter(
+        (connector) => !reciprocalLinks.some((removed) => removed.id === connector.id),
+      ),
+    });
+  });
+  return { ...project, floors };
+}
+
+function validateProjectFile(value: unknown): value is {
+  schemaVersion: number;
+  options: DungeonOptions;
+  floors: DungeonFloor[];
+} {
+  const isRecord = (entry: unknown): entry is Record<string, unknown> =>
+    Boolean(entry) && typeof entry === "object" && !Array.isArray(entry);
+  if (!isRecord(value) || value.schemaVersion !== 2 || !isRecord(value.options)) {
+    return false;
+  }
+  if (!Array.isArray(value.floors) || value.floors.length < 1 || value.floors.length > 8) {
+    return false;
+  }
+
+  const validKinds = new Set(["void", "floor", "water", "lava"]);
+  const validBiomes = new Set(BIOMES.map((biome) => biome.id));
+  const validFeatures = new Set([
+    "door",
+    ...CONNECTOR_OPTIONS.map((option) => option.id),
+    ...FEATURES.map((feature) => feature.id),
+  ]);
+  const validConnectors = new Set(CONNECTOR_OPTIONS.map((option) => option.id));
+  const options = value.options;
+  const numericOption = (name: string, minimum: number, maximum: number) =>
+    typeof options[name] === "number" &&
+    Number.isFinite(options[name]) &&
+    (options[name] as number) >= minimum &&
+    (options[name] as number) <= maximum;
+  if (
+    typeof options.seed !== "string" ||
+    options.seed.length < 1 ||
+    options.seed.length > 80 ||
+    !numericOption("width", 8, 64) ||
+    !numericOption("height", 8, 48) ||
+    !numericOption("roomCount", 1, 40) ||
+    !numericOption("levels", 1, 8) ||
+    options.levels !== value.floors.length ||
+    !validBiomes.has(options.primaryBiome as BiomeId) ||
+    !Array.isArray(options.styles) ||
+    options.styles.length > 12 ||
+    !options.styles.every((style) => typeof style === "string" && style.length <= 40) ||
+    !numericOption("waterCoverage", 0, 45) ||
+    !numericOption("naturalness", 0, 100)
+  ) {
+    return false;
+  }
+
+  if (!value.floors.every(isRecord)) return false;
+  const floors = value.floors as unknown as DungeonFloor[];
+  const ids = new Set(floors.map((floor) => floor.id));
+  if (
+    ids.size !== floors.length ||
+    floors.some((floor) => typeof floor.id !== "string" || !floor.id || typeof floor.name !== "string")
+  ) {
+    return false;
+  }
+
+  const floorsValid = floors.every((floor, floorPosition) => {
+    if (
+      !Number.isInteger(floor.index) ||
+      floor.index !== floorPosition ||
+      !Number.isInteger(floor.width) ||
+      !Number.isInteger(floor.height) ||
+      floor.width < 8 ||
+      floor.height < 8 ||
+      floor.width > 64 ||
+      floor.height > 48 ||
+      !Array.isArray(floor.tiles) ||
+      floor.tiles.length !== floor.width * floor.height ||
+      !Array.isArray(floor.rooms) ||
+      floor.rooms.length > 512 ||
+      !Array.isArray(floor.connectors)
+    ) {
+      return false;
+    }
+    const roomIds = new Set(floor.rooms.map((room) => room.id));
+    const roomsValid =
+      roomIds.size === floor.rooms.length &&
+      floor.rooms.every(
+        (room) =>
+          typeof room.id === "string" &&
+          Boolean(room.id) &&
+          typeof room.name === "string" &&
+          Number.isInteger(room.x) &&
+          Number.isInteger(room.y) &&
+          Number.isInteger(room.width) &&
+          Number.isInteger(room.height) &&
+          room.width > 0 &&
+          room.height > 0 &&
+          room.x >= 0 &&
+          room.y >= 0 &&
+          room.x + room.width <= floor.width &&
+          room.y + room.height <= floor.height &&
+          validBiomes.has(room.biome),
+      );
+    const tilesValid = floor.tiles.every((tile) =>
+      isRecord(tile) &&
+      validKinds.has(tile.kind as string) &&
+      validBiomes.has(tile.biome as BiomeId) &&
+      typeof tile.elevation === "number" &&
+      Number.isFinite(tile.elevation) &&
+      tile.elevation >= -3 &&
+      tile.elevation <= 6 &&
+      typeof tile.connected === "boolean" &&
+      (tile.feature === undefined || validFeatures.has(tile.feature as string)) &&
+      (tile.roomId === undefined ||
+        (typeof tile.roomId === "string" && roomIds.has(tile.roomId))),
+    );
+    const connectorsValid = floor.connectors.every(
+      (connector) =>
+        isRecord(connector) &&
+        typeof connector.id === "string" &&
+        validConnectors.has(connector.kind as ConnectorKind) &&
+        Number.isInteger(connector.x) &&
+        Number.isInteger(connector.y) &&
+        connector.x >= 0 &&
+        connector.y >= 0 &&
+        connector.x < floor.width &&
+        connector.y < floor.height &&
+        (!connector.targetFloorId || ids.has(connector.targetFloorId)),
+    );
+    return roomsValid && tilesValid && connectorsValid;
+  });
+  if (!floorsValid) return false;
+
+  return floors.every((floor) =>
+    floor.connectors.every((connector) => {
+      if (!connector.targetFloorId) return true;
+      const target = floors.find((candidate) => candidate.id === connector.targetFloorId);
+      return Boolean(target && connector.x < target.width && connector.y < target.height);
+    }),
+  );
+}
+
+function makeTopDownSvg(floor: DungeonFloor) {
+  const size = 24;
+  const rectangles = floor.tiles
+    .map((tile, index) => {
+      if (tile.kind === "void") return "";
+      const x = (index % floor.width) * size;
+      const y = Math.floor(index / floor.width) * size;
+      const fill =
+        tile.kind === "water"
+          ? "#1699aa"
+          : tile.kind === "lava"
+            ? "#e6532d"
+            : BIOME_BY_ID[tile.biome].color;
+      return (
+        '<rect x="' +
+        x +
+        '" y="' +
+        y +
+        '" width="' +
+        size +
+        '" height="' +
+        size +
+        '" fill="' +
+        fill +
+        '" stroke="#11181c" stroke-width="1"/>'
+      );
+    })
+    .join("");
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' +
+    floor.width * size +
+    " " +
+    floor.height * size +
+    '" role="img" aria-label="' +
+    floor.name +
+    '">' +
+    '<rect width="100%" height="100%" fill="#071014"/>' +
+    rectangles +
+    "</svg>"
+  );
+}
+
+function makeObj(floor: DungeonFloor) {
+  const lines = ["# DELVE 3D dungeon export", "o " + floor.id];
+  let vertexOffset = 1;
+  const addQuad = (
+    name: string,
+    a: number[],
+    b: number[],
+    c: number[],
+    d: number[],
+  ) => {
+    lines.push("g " + name);
+    for (const point of [a, b, c, d]) {
+      lines.push("v " + point.join(" "));
+    }
+    lines.push(
+      "f " +
+        vertexOffset +
+        " " +
+        (vertexOffset + 1) +
+        " " +
+        (vertexOffset + 2) +
+        " " +
+        (vertexOffset + 3),
+    );
+    vertexOffset += 4;
+  };
+  floor.tiles.forEach((tile, index) => {
+    if (tile.kind === "void") return;
+    const x = index % floor.width;
+    const z = Math.floor(index / floor.width);
+    const y = tile.elevation * 0.32;
+    addQuad(
+      "floor-" + index,
+      [x, y, z],
+      [x, y, z + 1],
+      [x + 1, y, z + 1],
+      [x + 1, y, z],
+    );
+    const sides = [
+      { dx: 0, dz: -1, a: [x, z], b: [x + 1, z] },
+      { dx: 1, dz: 0, a: [x + 1, z], b: [x + 1, z + 1] },
+      { dx: 0, dz: 1, a: [x + 1, z + 1], b: [x, z + 1] },
+      { dx: -1, dz: 0, a: [x, z + 1], b: [x, z] },
+    ];
+    for (const side of sides) {
+      const nx = x + side.dx;
+      const nz = z + side.dz;
+      const neighbor =
+        nx < 0 || nz < 0 || nx >= floor.width || nz >= floor.height
+          ? undefined
+          : floor.tiles[tileIndex(nx, nz, floor.width)];
+      if (neighbor && neighbor.kind !== "void") continue;
+      addQuad(
+        "wall-" + index + "-" + side.dx + "-" + side.dz,
+        [side.a[0], y, side.a[1]],
+        [side.b[0], y, side.b[1]],
+        [side.b[0], y + 1.4, side.b[1]],
+        [side.a[0], y + 1.4, side.a[1]],
+      );
+    }
+  });
+  return lines.join("\n");
+}
+
+export default function Home() {
+  const [project, setProject] = useState<ProjectState>(INITIAL_PROJECT);
+  const projectRef = useRef<ProjectState>(INITIAL_PROJECT);
+  const [floorIndex, setFloorIndex] = useState(0);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [hovered, setHovered] = useState<HoveredTile | null>(null);
+  const [activeGroup, setActiveGroup] = useState<ToolGroupId>("navigate");
+  const [tool, setTool] = useState<ViewportTool>("select");
+  const [viewMode, setViewMode] = useState<DungeonViewMode>("iso");
+  const [wallVisibility, setWallVisibility] =
+    useState<WallVisibility>("auto");
+  const [showGrid, setShowGrid] = useState(true);
+  const [brushRadius, setBrushRadius] = useState(1);
+  const [selectionMode, setSelectionMode] =
+    useState<SelectionMode>("rectangle");
+  const [selectionScope, setSelectionScope] =
+    useState<SelectionScope>("selection");
+  const [paintBiome, setPaintBiome] = useState<BiomeId>("crystal");
+  const [paintElevation, setPaintElevation] = useState(1);
+  const [elevationMode, setElevationMode] =
+    useState<ElevationMode>("absolute");
+  const [connectedTextures, setConnectedTextures] = useState(true);
+  const [tileKind, setTileKind] = useState<TileKind>("floor");
+  const [connectorKind, setConnectorKind] =
+    useState<ConnectorKind>("stairs-down");
+  const [connectorTarget, setConnectorTarget] = useState(1);
+  const [featureType, setFeatureType] = useState<FeatureType>("crystal");
+  const [activeTemplate, setActiveTemplate] = useState("chamber");
+  const [roomRotation, setRoomRotation] = useState(0);
+  const [roomMode, setRoomMode] = useState<"merge" | "replace">("merge");
+  const [inspectorMode, setInspectorMode] =
+    useState<InspectorMode>("context");
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [setupStep, setSetupStep] = useState(0);
+  const [levelMenuOpen, setLevelMenuOpen] = useState(false);
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [shortcutOpen, setShortcutOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [cameraCommand, setCameraCommand] = useState<{
+    id: number;
+    type: "zoom-in" | "zoom-out" | "fit";
+  }>({ id: 0, type: "fit" });
+  const [status, setStatus] = useState("Ready");
+  const [dirty, setDirty] = useState(false);
+  const [historyUi, setHistoryUi] = useState({
+    canUndo: false,
+    canRedo: false,
+    undoLabel: "edit",
+  });
+  const historyRef = useRef<{ past: HistoryEntry[]; future: HistoryEntry[] }>({
+    past: [],
+    future: [],
+  });
+  const transactionRef = useRef({ key: "", time: 0 });
+  const renderCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const contextRef = useRef<HTMLDivElement>(null);
+
+  const syncHistoryUi = useCallback(() => {
+    setHistoryUi({
+      canUndo: historyRef.current.past.length > 0,
+      canRedo: historyRef.current.future.length > 0,
+      undoLabel: historyRef.current.past.at(-1)?.label || "edit",
+    });
+  }, []);
+
+  const options = project.options;
+  const floors = project.floors;
+  const safeFloorIndex = Math.min(floorIndex, floors.length - 1);
+  const currentFloor = floors[safeFloorIndex];
+  const activeGroupDefinition =
+    TOOL_GROUPS.find((group) => group.id === activeGroup) || TOOL_GROUPS[0];
+  const activeTool = TOOL_BY_ID[tool];
+  const selectedIndices = useMemo(() => Array.from(selected), [selected]);
+  const selectedTiles = useMemo(
+    () =>
+      selectedIndices
+        .map((index) => currentFloor.tiles[index])
+        .filter((tile): tile is Tile => Boolean(tile)),
+    [currentFloor.tiles, selectedIndices],
+  );
+  const selectedRoom = useMemo(() => {
+    const roomId = selectedTiles[0]?.roomId;
+    if (!roomId || selectedTiles.some((tile) => tile.roomId !== roomId)) {
+      return undefined;
+    }
+    return currentFloor.rooms.find((room) => room.id === roomId);
+  }, [currentFloor.rooms, selectedTiles]);
+  const selectedConnector = useMemo(() => {
+    for (const index of selectedIndices) {
+      const x = index % currentFloor.width;
+      const y = Math.floor(index / currentFloor.width);
+      const connector = currentFloor.connectors.find(
+        (entry) => entry.x === x && entry.y === y,
+      );
+      if (connector) return connector;
+    }
+    return undefined;
+  }, [currentFloor.connectors, currentFloor.width, selectedIndices]);
+  const activeRoomTemplate = useMemo(() => {
+    const template =
+      ROOM_TEMPLATES.find((entry) => entry.id === activeTemplate) ||
+      ROOM_TEMPLATES[0];
+    if (roomRotation % 180 === 0) return template;
+    return { ...template, width: template.height, height: template.width };
+  }, [activeTemplate, roomRotation]);
+  const effectiveConnectorTarget =
+    connectorTarget !== safeFloorIndex &&
+    connectorTarget >= 0 &&
+    connectorTarget < floors.length
+      ? connectorTarget
+      : floors.findIndex((_, index) => index !== safeFloorIndex);
+  const updateSelection = useCallback(
+    (next: Set<number>, floor: DungeonFloor = currentFloor) => {
+      setSelected(next);
+      const firstIndex = next.values().next().value as number | undefined;
+      const first = firstIndex === undefined ? undefined : floor.tiles[firstIndex];
+      if (!first) return;
+      setTileKind(first.kind);
+      setPaintBiome(first.biome);
+      setPaintElevation(first.elevation);
+      setConnectedTextures(first.connected);
+    },
+    [currentFloor],
+  );
+
+  useEffect(() => {
+    transactionRef.current = { key: "", time: 0 };
+  }, [safeFloorIndex]);
+
+  const announce = useCallback((message: string) => {
+    setStatus(message);
+  }, []);
+
+  const commitProject = useCallback(
+    (
+      update: (current: ProjectState) => ProjectState,
+      label: string,
+      coalesceKey?: string,
+    ) => {
+      const current = projectRef.current;
+      const now = Date.now();
+      const last = transactionRef.current;
+      const coalesced =
+        Boolean(coalesceKey) &&
+        last.key === coalesceKey &&
+        now - last.time < 420;
+      if (!coalesced) {
+        historyRef.current.past.push({ state: current, label });
+        if (historyRef.current.past.length > 100) {
+          historyRef.current.past.shift();
+        }
+      }
+      historyRef.current.future = [];
+      transactionRef.current = { key: coalesceKey || "", time: now };
+      const next = update(current);
+      projectRef.current = next;
+      setProject(next);
+      setDirty(true);
+      syncHistoryUi();
+      announce(label);
+    },
+    [announce, syncHistoryUi],
+  );
+
+  const updateOptions = useCallback(
+    (patch: Partial<DungeonOptions>) => {
+      commitProject(
+        (current) => ({
+          ...current,
+          options: { ...current.options, ...patch },
+        }),
+        "Update generator settings",
+        "generator-options",
+      );
+    },
+    [commitProject],
+  );
+
+  const commitCurrentFloor = useCallback(
+    (
+      update: (floor: DungeonFloor) => DungeonFloor,
+      label: string,
+      coalesceKey?: string,
+    ) => {
+      commitProject(
+        (current) => ({
+          ...current,
+          floors: current.floors.map((floor, index) =>
+            index === safeFloorIndex ? update(floor) : floor,
+          ),
+        }),
+        label,
+        coalesceKey ? coalesceKey + ":floor:" + safeFloorIndex : undefined,
+      );
+    },
+    [commitProject, safeFloorIndex],
+  );
+
+  const undo = useCallback(() => {
+    const entry = historyRef.current.past.pop();
+    if (!entry) {
+      announce("Nothing to undo");
+      return;
+    }
+    historyRef.current.future.push({ state: projectRef.current, label: entry.label });
+    projectRef.current = entry.state;
+    setProject(entry.state);
+    transactionRef.current = { key: "", time: 0 };
+    setFloorIndex((index) => Math.min(index, entry.state.floors.length - 1));
+    setSelected(new Set());
+    setDirty(true);
+    syncHistoryUi();
+    announce("Undid " + entry.label.toLowerCase());
+  }, [announce, syncHistoryUi]);
+
+  const redo = useCallback(() => {
+    const entry = historyRef.current.future.pop();
+    if (!entry) {
+      announce("Nothing to redo");
+      return;
+    }
+    historyRef.current.past.push({ state: projectRef.current, label: entry.label });
+    projectRef.current = entry.state;
+    setProject(entry.state);
+    transactionRef.current = { key: "", time: 0 };
+    setFloorIndex((index) => Math.min(index, entry.state.floors.length - 1));
+    setSelected(new Set());
+    setDirty(true);
+    syncHistoryUi();
+    announce("Redid " + entry.label.toLowerCase());
+  }, [announce, syncHistoryUi]);
+
+  const clearIndices = useCallback(
+    (indices: number[], label = "Erase tiles") => {
+      commitProject(
+        (current) => clearProjectIndices(current, safeFloorIndex, indices),
+        label,
+        "erase",
+      );
+    },
+    [commitProject, safeFloorIndex],
+  );
+
+  const placeConnector = useCallback(
+    (index: number) => {
+      if (floors.length < 2) {
+        setInspectorMode("levels");
+        setInspectorOpen(true);
+        announce("Add a linked level before placing a connector");
+        return;
+      }
+      const sourceFloor = floors[safeFloorIndex];
+      const x = index % sourceFloor.width;
+      const y = Math.floor(index / sourceFloor.width);
+      let targetIndex = effectiveConnectorTarget;
+      if (
+        targetIndex === safeFloorIndex ||
+        targetIndex < 0 ||
+        targetIndex >= floors.length
+      ) {
+        targetIndex =
+          safeFloorIndex + 1 < floors.length
+            ? safeFloorIndex + 1
+            : safeFloorIndex - 1;
+      }
+      commitProject(
+        (current) => {
+          const oldTargetIds = new Set(
+            current.floors[safeFloorIndex].connectors
+              .filter((connector) => connector.x === x && connector.y === y)
+              .map((connector) => connector.targetFloorId)
+              .filter((id): id is string => Boolean(id)),
+          );
+          return {
+            ...current,
+            floors: current.floors.map((floor, indexOfFloor) => {
+              let next = floor;
+              if (
+                indexOfFloor !== safeFloorIndex &&
+                oldTargetIds.has(floor.id)
+              ) {
+                next = {
+                  ...paintTiles(
+                    floor,
+                    [tileIndex(x, y, floor.width)],
+                    { feature: undefined },
+                  ),
+                  connectors: floor.connectors.filter(
+                    (connector) => connector.x !== x || connector.y !== y,
+                  ),
+                };
+              }
+              if (
+                indexOfFloor !== safeFloorIndex &&
+                indexOfFloor !== targetIndex
+              ) {
+                return next;
+              }
+              const feature =
+                indexOfFloor === safeFloorIndex
+                  ? connectorKind
+                  : reciprocalConnector(connectorKind);
+              const targetFloor =
+                indexOfFloor === safeFloorIndex
+                  ? current.floors[targetIndex]
+                  : current.floors[safeFloorIndex];
+              const connector: Connector = {
+                id: floor.id + "-manual-" + x + "-" + y,
+                x,
+                y,
+                kind: feature,
+                targetFloorId: targetFloor?.id,
+              };
+              const carved = paintTiles(
+                next,
+                [tileIndex(x, y, next.width)],
+                { kind: "floor", feature },
+              );
+              return {
+                ...carved,
+                connectors: [
+                  ...carved.connectors.filter(
+                    (entry) => entry.x !== x || entry.y !== y,
+                  ),
+                  connector,
+                ],
+              };
+            }),
+          };
+        },
+        "Place " +
+          (CONNECTOR_OPTIONS.find((option) => option.id === connectorKind)
+            ?.label || "connector"),
+      );
+    },
+    [
+      commitProject,
+      announce,
+      connectorKind,
+      effectiveConnectorTarget,
+      floors,
+      safeFloorIndex,
+    ],
+  );
+
+  const placeRoom = useCallback(
+    (template: RoomTemplate, x: number, y: number) => {
+      commitProject(
+        (current) => {
+          const floor = current.floors[safeFloorIndex];
+          const originX = x - Math.floor(template.width / 2);
+          const originY = y - Math.floor(template.height / 2);
+          let baseProject = current;
+          if (roomMode === "replace") {
+            const cleared: number[] = [];
+            for (let offsetY = 0; offsetY < template.height; offsetY += 1) {
+              for (let offsetX = 0; offsetX < template.width; offsetX += 1) {
+                const px = originX + offsetX;
+                const py = originY + offsetY;
+                if (
+                  px >= 0 &&
+                  py >= 0 &&
+                  px < floor.width &&
+                  py < floor.height
+                ) {
+                  cleared.push(tileIndex(px, py, floor.width));
+                }
+              }
+            }
+            baseProject = clearProjectIndices(current, safeFloorIndex, cleared);
+          }
+          const stamped = reconcileFloor(
+            stampRoom(
+              baseProject.floors[safeFloorIndex],
+              template,
+              originX,
+              originY,
+              paintBiome,
+            ),
+          );
+          return {
+            ...baseProject,
+            floors: baseProject.floors.map((entry, index) =>
+              index === safeFloorIndex ? stamped : entry,
+            ),
+          };
+        },
+        "Place " + template.name,
+      );
+    },
+    [commitProject, paintBiome, roomMode, safeFloorIndex],
+  );
+
+  const handlePaint = useCallback(
+    (rawIndices: number[]) => {
+      if (!rawIndices.length) return;
+      if (tool === "room") {
+        const index = rawIndices[0];
+        placeRoom(
+          activeRoomTemplate,
+          index % currentFloor.width,
+          Math.floor(index / currentFloor.width),
+        );
+        return;
+      }
+      if (tool === "connector") {
+        placeConnector(rawIndices[0]);
+        return;
+      }
+      const indices = rawIndices;
+      if (tool === "erase") {
+        clearIndices(indices);
+        return;
+      }
+      if (tool === "elevation" && elevationMode !== "absolute") {
+        const delta = elevationMode === "raise" ? 1 : -1;
+        commitCurrentFloor(
+          (floor) => ({
+            ...floor,
+            tiles: floor.tiles.map((tile, index) =>
+              indices.includes(index)
+                ? { ...tile, elevation: clamp(tile.elevation + delta, -3, 6) }
+                : tile,
+            ),
+          }),
+          elevationMode === "raise" ? "Raise elevation" : "Lower elevation",
+          "elevation",
+        );
+        return;
+      }
+      let patch: Partial<Tile> | null = null;
+      let label = "Edit tiles";
+      if (tool === "floor") {
+        patch = { kind: "floor", connected: true };
+        label = "Carve floor";
+      } else if (tool === "biome") {
+        patch = { biome: paintBiome };
+        label = "Paint " + BIOME_BY_ID[paintBiome].label;
+      } else if (tool === "water") {
+        patch = { kind: "water", feature: undefined, connected: true };
+        label = "Paint water";
+      } else if (tool === "lava") {
+        patch = {
+          kind: "lava",
+          biome: "lava",
+          feature: undefined,
+          connected: true,
+        };
+        label = "Paint lava";
+      } else if (tool === "elevation") {
+        patch = { elevation: paintElevation };
+        label = "Set elevation";
+      } else if (tool === "door") {
+        patch = { kind: "floor", feature: "door" };
+        label = "Place door";
+      } else if (tool === "feature") {
+        patch = { kind: "floor", feature: featureType };
+        label =
+          "Place " +
+          (FEATURES.find((feature) => feature.id === featureType)?.label ||
+            "feature");
+      }
+      if (!patch) return;
+      if (["water", "lava", "door", "feature"].includes(tool)) {
+        commitProject(
+          (current) =>
+            clearProjectIndices(current, safeFloorIndex, indices, patch || {}),
+          label,
+          "paint-" + tool + ":floor:" + safeFloorIndex,
+        );
+        return;
+      }
+      commitCurrentFloor(
+        (floor) => paintTiles(floor, indices, patch || {}),
+        label,
+        "paint-" + tool,
+      );
+    },
+    [
+      activeRoomTemplate,
+      clearIndices,
+      commitProject,
+      commitCurrentFloor,
+      currentFloor.width,
+      elevationMode,
+      featureType,
+      paintBiome,
+      paintElevation,
+      placeConnector,
+      placeRoom,
+      safeFloorIndex,
+      tool,
+    ],
+  );
+
+  const scopedSelection = useCallback(() => {
+    if (selectionScope === "level" || selectionScope === "dungeon") {
+      return currentFloor.tiles.reduce<number[]>((indices, tile, index) => {
+        if (tile.kind !== "void") indices.push(index);
+        return indices;
+      }, []);
+    }
+    if (selectionScope === "room") {
+      const roomId = selectedTiles[0]?.roomId;
+      if (!roomId) return selectedIndices;
+      return currentFloor.tiles.reduce<number[]>((indices, tile, index) => {
+        if (tile.roomId === roomId) indices.push(index);
+        return indices;
+      }, []);
+    }
+    return selectedIndices;
+  }, [
+    currentFloor.tiles,
+    selectedIndices,
+    selectedTiles,
+    selectionScope,
+  ]);
+
+  const applySelectionProperties = useCallback(() => {
+    const indices = scopedSelection();
+    if (!indices.length) {
+      announce("Select tiles before applying properties");
+      return;
+    }
+    const patch: Partial<Tile> = {
+      kind: tileKind,
+      biome: paintBiome,
+      elevation: tileKind === "void" ? 0 : paintElevation,
+      connected: connectedTextures,
+      ...(tileKind !== "floor"
+        ? { feature: undefined }
+        : {}),
+      ...(tileKind === "void" ? { roomId: undefined } : {}),
+    };
+    if (selectionScope === "dungeon") {
+      commitProject(
+        (current) => {
+          let next = current;
+          for (let floorPosition = 0; floorPosition < next.floors.length; floorPosition += 1) {
+            const floorIndices = next.floors[floorPosition].tiles.reduce<number[]>(
+              (items, tile, index) => {
+                if (tile.kind !== "void") items.push(index);
+                return items;
+              },
+              [],
+            );
+            next = clearProjectIndices(next, floorPosition, floorIndices, patch);
+          }
+          return next;
+        },
+        "Update entire dungeon",
+      );
+      return;
+    }
+    if (tileKind === "void") {
+      clearIndices(indices, "Clear selection");
+      return;
+    }
+    if (tileKind === "water" || tileKind === "lava") {
+      commitProject(
+        (current) => clearProjectIndices(current, safeFloorIndex, indices, patch),
+        "Update " + selectionScope,
+      );
+      return;
+    }
+    commitCurrentFloor(
+      (floor) => paintTiles(floor, indices, patch),
+      "Update " + selectionScope,
+    );
+  }, [
+    announce,
+    clearIndices,
+    commitProject,
+    commitCurrentFloor,
+    connectedTextures,
+    paintBiome,
+    paintElevation,
+    scopedSelection,
+    selectionScope,
+    safeFloorIndex,
+    tileKind,
+  ]);
+
+  const generate = useCallback(() => {
+    commitProject(
+      (current) => ({
+        ...current,
+        floors: generateDungeon(current.options),
+      }),
+      "Generate dungeon",
+    );
+    setFloorIndex(0);
+    setSelected(new Set());
+    setViewMode("iso");
+    setWallVisibility("auto");
+    setInspectorOpen(false);
+    setTool("select");
+    setActiveGroup("navigate");
+    setCameraCommand((command) => ({
+      id: command.id + 1,
+      type: "fit",
+    }));
+  }, [commitProject]);
+
+  const addLinkedLevel = useCallback(() => {
+    if (floors.length >= 8) {
+      announce("Eight levels is the current maximum");
+      return;
+    }
+    const nextLevels = floors.length + 1;
+    const lastFloor = floors[floors.length - 1];
+    const nextOptions = {
+      ...options,
+      width: lastFloor.width,
+      height: lastFloor.height,
+      levels: nextLevels,
+    };
+    const generated = generateDungeon(nextOptions);
+    const generatedNew = generated[nextLevels - 1];
+    commitProject(
+      (current) => {
+        const previousIndex = current.floors.length - 1;
+        const previous = current.floors[previousIndex];
+        const isOpenAnchor = (index: number) => {
+          const previousTile = previous.tiles[index];
+          const generatedTile = generatedNew.tiles[index];
+          const hasConnector = (tile: Tile | undefined) =>
+            CONNECTOR_OPTIONS.some((option) => option.id === tile?.feature);
+          return (
+            previousTile?.kind !== "void" &&
+            generatedTile?.kind !== "void" &&
+            !hasConnector(previousTile) &&
+            !hasConnector(generatedTile)
+          );
+        };
+        const preferred = generatedNew.connectors[0];
+        let anchorIndex = preferred
+          ? tileIndex(preferred.x, preferred.y, previous.width)
+          : -1;
+        if (anchorIndex < 0 || !isOpenAnchor(anchorIndex)) {
+          anchorIndex = previous.tiles.findIndex((_, index) => isOpenAnchor(index));
+        }
+        if (anchorIndex < 0) {
+          anchorIndex = previous.tiles.findIndex((tile) => tile.kind !== "void");
+        }
+        if (anchorIndex < 0) {
+          anchorIndex = generatedNew.tiles.findIndex((tile) => tile.kind !== "void");
+        }
+        if (anchorIndex < 0) {
+          anchorIndex = tileIndex(
+            Math.floor(previous.width / 2),
+            Math.floor(previous.height / 2),
+            previous.width,
+          );
+        }
+        const x = anchorIndex % previous.width;
+        const y = Math.floor(anchorIndex / previous.width);
+        let levelId = generatedNew.id;
+        let suffix = 2;
+        const usedIds = new Set(current.floors.map((floor) => floor.id));
+        while (usedIds.has(levelId)) levelId = generatedNew.id + "-" + suffix++;
+        const nextLevel = { ...generatedNew, id: levelId, index: previousIndex + 1 };
+        const detached = clearProjectIndices(
+          current,
+          previousIndex,
+          [anchorIndex],
+          { kind: "floor", feature: undefined },
+        );
+        const basePrevious = detached.floors[previousIndex];
+        const linkedPrevious = paintTiles(basePrevious, [anchorIndex], {
+          kind: "floor",
+          feature: "stairs-down",
+        });
+        const linkedNew = paintTiles(nextLevel, [anchorIndex], {
+          kind: "floor",
+          feature: "stairs-up",
+        });
+        const downId = linkedPrevious.id + "-to-" + linkedNew.id;
+        const upId = linkedNew.id + "-to-" + linkedPrevious.id;
+        return {
+          options: nextOptions,
+          floors: [
+            ...detached.floors.slice(0, previousIndex),
+            {
+              ...linkedPrevious,
+              connectors: [
+                ...linkedPrevious.connectors.filter(
+                  (connector) => connector.x !== x || connector.y !== y,
+                ),
+                {
+                  id: downId,
+                  x,
+                  y,
+                  kind: "stairs-down",
+                  targetFloorId: linkedNew.id,
+                },
+              ],
+            },
+            {
+              ...linkedNew,
+              connectors: [
+                {
+                  id: upId,
+                  x,
+                  y,
+                  kind: "stairs-up",
+                  targetFloorId: linkedPrevious.id,
+                },
+              ],
+            },
+          ],
+        };
+      },
+      "Add linked level",
+    );
+    setFloorIndex(nextLevels - 1);
+    setSelected(new Set());
+  }, [announce, commitProject, floors, options]);
+
+  const duplicateSelectedRoom = useCallback(() => {
+    if (!selectedRoom) return;
+    const template: RoomTemplate = {
+      id: "duplicate",
+      name: selectedRoom.name + " copy",
+      width: selectedRoom.width,
+      height: selectedRoom.height,
+      shape: "rect",
+    };
+    const desiredOriginX = selectedRoom.x + selectedRoom.width + 2;
+    const desiredOriginY = selectedRoom.y;
+    placeRoom(
+      template,
+      clamp(
+        desiredOriginX + Math.floor(template.width / 2),
+        Math.floor(template.width / 2),
+        currentFloor.width - Math.ceil(template.width / 2),
+      ),
+      clamp(
+        desiredOriginY + Math.floor(template.height / 2),
+        Math.floor(template.height / 2),
+        currentFloor.height - Math.ceil(template.height / 2),
+      ),
+    );
+  }, [currentFloor.height, currentFloor.width, placeRoom, selectedRoom]);
+
+  const deleteSelectedRoom = useCallback(() => {
+    if (!selectedRoom) return;
+    const indices = currentFloor.tiles.reduce<number[]>((items, tile, index) => {
+      if (tile.roomId === selectedRoom.id) items.push(index);
+      return items;
+    }, []);
+    clearIndices(indices, "Delete " + selectedRoom.name);
+    setSelected(new Set());
+  }, [clearIndices, currentFloor.tiles, selectedRoom]);
+
+  const jumpToConnectorTarget = useCallback(() => {
+    if (!selectedConnector?.targetFloorId) {
+      announce("This tile has no linked destination");
+      return;
+    }
+    const target = floors.findIndex(
+      (floor) => floor.id === selectedConnector.targetFloorId,
+    );
+    if (target < 0) {
+      announce("The destination level is missing");
+      return;
+    }
+    setFloorIndex(target);
+    updateSelection(
+      new Set([
+        tileIndex(selectedConnector.x, selectedConnector.y, floors[target].width),
+      ]),
+      floors[target],
+    );
+    announce("Jumped to " + floors[target].name);
+  }, [announce, floors, selectedConnector, updateSelection]);
+
+  const changeTool = (nextTool: ViewportTool) => {
+    transactionRef.current = { key: "", time: 0 };
+    setTool(nextTool);
+    const group = TOOL_GROUPS.find((entry) =>
+      entry.tools.some((candidate) => candidate.id === nextTool),
+    );
+    if (group) setActiveGroup(group.id);
+    if (nextTool === "room") {
+      setInspectorMode("library");
+      setInspectorOpen(true);
+    } else if (nextTool !== "select" && nextTool !== "pan") {
+      setInspectorMode("context");
+      setInspectorOpen(true);
+    }
+  };
+
+  const toggleStyle = (style: string) => {
+    const group = STYLE_GROUPS.find((entry) => entry.values.includes(style));
+    const withoutGroup = group
+      ? options.styles.filter((entry) => !group.values.includes(entry))
+      : options.styles;
+    const nextStyles = options.styles.includes(style)
+      ? withoutGroup
+      : [...withoutGroup, style];
+    updateOptions({
+      styles: nextStyles,
+      naturalness:
+        style === "Natural"
+          ? Math.max(options.naturalness, 78)
+          : style === "Man-made"
+            ? Math.min(options.naturalness, 28)
+            : options.naturalness,
+      waterCoverage:
+        style === "Flooded"
+          ? Math.max(options.waterCoverage, 26)
+          : options.waterCoverage,
+    });
+  };
+
+  const exportJson = () => {
+    downloadBlob(
+      new Blob(
+        [
+          JSON.stringify(
+            {
+              schemaVersion: 2,
+              exportedAt: new Date().toISOString(),
+              ...project,
+            },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      ),
+      "delve-" + options.seed.toLowerCase() + ".json",
+    );
+    setDirty(false);
+    setFileMenuOpen(false);
+    announce("Project JSON saved");
+  };
+
+  const exportPng = () => {
+    const canvas = renderCanvasRef.current;
+    if (!canvas) {
+      announce("The 3D view is not ready to export");
+      return;
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        announce("The 3D view could not be captured");
+        return;
+      }
+      downloadBlob(blob, "delve-" + currentFloor.id + "-3d.png");
+      announce("3D view exported as PNG");
+    }, "image/png");
+    setFileMenuOpen(false);
+  };
+
+  const exportSvg = () => {
+    downloadBlob(
+      new Blob([makeTopDownSvg(currentFloor)], { type: "image/svg+xml" }),
+      "delve-" + currentFloor.id + "-top-down.svg",
+    );
+    setFileMenuOpen(false);
+    announce("Top-down SVG exported");
+  };
+
+  const exportObj = () => {
+    downloadBlob(
+      new Blob([makeObj(currentFloor)], { type: "text/plain" }),
+      "delve-" + currentFloor.id + ".obj",
+    );
+    setFileMenuOpen(false);
+    announce("3D level exported as OBJ");
+  };
+
+  const importProject = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 12 * 1024 * 1024) {
+      announce("Project file is larger than the 12 MB limit");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown;
+      if (!validateProjectFile(parsed)) {
+        announce("That file is not a valid DELVE project");
+        return;
+      }
+      commitProject(
+        () => ({ options: parsed.options, floors: parsed.floors }),
+        "Import project",
+      );
+      setFloorIndex(0);
+      setSelected(new Set());
+      setCameraCommand((command) => ({ id: command.id + 1, type: "fit" }));
+      setFileMenuOpen(false);
+      announce(
+        "Imported " +
+          parsed.floors.length +
+          (parsed.floors.length === 1 ? " level" : " levels"),
+      );
+    } catch {
+      announce("The project file could not be read");
+    }
+  };
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = (event: PointerEvent) => {
+      if (!contextRef.current?.contains(event.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!fileMenuOpen && !levelMenuOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as Element;
+      if (!target.closest(".file-menu-wrap")) setFileMenuOpen(false);
+      if (!target.closest(".viewport-level")) setLevelMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [fileMenuOpen, levelMenuOpen]);
+
+  useEffect(() => {
+    const shortcuts: Record<string, ViewportTool> = {
+      v: "select",
+      h: "pan",
+      b: "floor",
+      r: "room",
+      t: "biome",
+      w: "water",
+      l: "lava",
+      g: "elevation",
+      d: "door",
+      k: "connector",
+      p: "feature",
+      x: "erase",
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (
+        target.matches("input, select, textarea, [contenteditable='true']")
+      ) {
+        return;
+      }
+      if (shortcutOpen) {
+        if (event.key === "Escape") setShortcutOpen(false);
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && key === "y") {
+        event.preventDefault();
+        redo();
+        return;
+      }
+      if (event.key === "1") {
+        setViewMode("top");
+        return;
+      }
+      if (event.key === "2") {
+        setViewMode("iso");
+        return;
+      }
+      if (event.key === "PageUp") {
+        event.preventDefault();
+        setFloorIndex((index) => Math.max(0, index - 1));
+        setSelected(new Set());
+        return;
+      }
+      if (event.key === "PageDown") {
+        event.preventDefault();
+        setFloorIndex((index) => Math.min(floors.length - 1, index + 1));
+        setSelected(new Set());
+        return;
+      }
+      if (event.key === "Home" || key === "f") {
+        setCameraCommand((command) => ({ id: command.id + 1, type: "fit" }));
+        return;
+      }
+      if (event.key === "?") {
+        setShortcutOpen(true);
+        return;
+      }
+      if (event.key === "Escape") {
+        setShortcutOpen(false);
+        setContextMenu(null);
+        setLevelMenuOpen(false);
+        setFileMenuOpen(false);
+        setSelected(new Set());
+        return;
+      }
+      const nextTool = shortcuts[key];
+      if (nextTool) changeTool(nextTool);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [floors.length, redo, shortcutOpen, undo]);
+
+  const setupLabels = ["Environment", "Structure", "Style", "Review"];
+  const mixedBiome =
+    selectedTiles.length > 1 &&
+    selectedTiles.some((tile) => tile.biome !== selectedTiles[0].biome);
+  const mixedElevation =
+    selectedTiles.length > 1 &&
+    selectedTiles.some(
+      (tile) => tile.elevation !== selectedTiles[0].elevation,
+    );
+  return (
+    <main className="studio-shell">
+      <header className="command-bar">
+        <button
+          className="studio-brand"
+          onClick={() => {
+            setInspectorMode("generate");
+            setInspectorOpen(true);
+          }}
+          aria-label="Open dungeon generator"
+        >
+          <span className="brand-cube"><Box size={19} /></span>
+          <span>
+            <strong>DELVE</strong>
+            <small>3D dungeon studio</small>
+          </span>
+        </button>
+
+        <div className="project-state">
+          <span className={dirty ? "state-dot is-dirty" : "state-dot"} />
+          <span>{dirty ? "Unsaved changes" : "Project saved"}</span>
+        </div>
+
+        <div className="history-controls">
+          <button
+            disabled={!historyUi.canUndo}
+            onClick={undo}
+            data-tip={
+              "Undo " +
+              historyUi.undoLabel +
+              " · Ctrl+Z"
+            }
+            aria-label="Undo"
+          >
+            <Undo2 size={16} />
+          </button>
+          <button
+            disabled={!historyUi.canRedo}
+            onClick={redo}
+            data-tip="Redo · Ctrl+Shift+Z"
+            aria-label="Redo"
+          >
+            <Redo2 size={16} />
+          </button>
+        </div>
+
+        <div className="camera-bar" role="toolbar" aria-label="3D camera controls">
+          <div className="segmented">
+            <button
+              className={viewMode === "top" ? "is-active" : ""}
+              onClick={() => setViewMode("top")}
+              aria-pressed={viewMode === "top"}
+              aria-label="Top-down camera"
+            >
+              <Grid3X3 size={14} /> <span className="command-label">Top-down</span>
+            </button>
+            <button
+              className={viewMode === "iso" ? "is-active" : ""}
+              onClick={() => setViewMode("iso")}
+              aria-pressed={viewMode === "iso"}
+              aria-label="Isometric camera"
+            >
+              <Move3D size={14} /> <span className="command-label">Isometric</span>
+            </button>
+          </div>
+          <button
+            className="icon-command"
+            onClick={() =>
+              setCameraCommand((command) => ({
+                id: command.id + 1,
+                type: "zoom-out",
+              }))
+            }
+            data-tip="Zoom out"
+            aria-label="Zoom out"
+          >
+            <Minus size={15} />
+          </button>
+          <button
+            className="icon-command"
+            onClick={() =>
+              setCameraCommand((command) => ({
+                id: command.id + 1,
+                type: "zoom-in",
+              }))
+            }
+            data-tip="Zoom in"
+            aria-label="Zoom in"
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            className="fit-command"
+            onClick={() =>
+              setCameraCommand((command) => ({
+                id: command.id + 1,
+                type: "fit",
+              }))
+            }
+            data-tip="Fit level · Home"
+          >
+            Fit
+          </button>
+          <label className="wall-control">
+            <BrickWall size={14} />
+            <select
+              value={wallVisibility}
+              onChange={(event) =>
+                setWallVisibility(event.target.value as WallVisibility)
+              }
+              aria-label="Wall visibility"
+            >
+              <option value="auto">Smart walls</option>
+              <option value="full">Show all walls</option>
+              <option value="hidden">Hide all walls</option>
+            </select>
+          </label>
+          <button
+            className={showGrid ? "icon-command is-active" : "icon-command"}
+            onClick={() => setShowGrid((visible) => !visible)}
+            data-tip="Toggle floor grid"
+            aria-label="Toggle floor grid"
+            aria-pressed={showGrid}
+          >
+            <Grid3X3 size={15} />
+          </button>
+        </div>
+
+        <div className="command-actions">
+          <button
+            className="shortcut-button"
+            onClick={() => setShortcutOpen(true)}
+            data-tip="Keyboard shortcuts · ?"
+            aria-label="Keyboard shortcuts"
+          >
+            <Keyboard size={16} />
+          </button>
+          <div className="file-menu-wrap">
+            <button
+              className="file-button"
+              onClick={() => setFileMenuOpen((open) => !open)}
+              aria-expanded={fileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="File menu"
+            >
+              <Menu size={15} /> <span className="command-label">File</span> <ChevronDown size={13} />
+            </button>
+            {fileMenuOpen && (
+              <div className="file-menu">
+                <button onClick={() => fileInputRef.current?.click()}>
+                  <Upload size={15} />
+                  <span><strong>Open project</strong><small>Validated DELVE JSON</small></span>
+                </button>
+                <button onClick={exportJson}>
+                  <FileJson size={15} />
+                  <span><strong>Save project</strong><small>All levels and settings</small></span>
+                </button>
+                <div className="menu-rule" />
+                <button onClick={exportPng}>
+                  <ImageDown size={15} />
+                  <span><strong>3D view PNG</strong><small>Current camera</small></span>
+                </button>
+                <button onClick={exportSvg}>
+                  <Grid3X3 size={15} />
+                  <span><strong>Top-down SVG</strong><small>Current level</small></span>
+                </button>
+                <button onClick={exportObj}>
+                  <Box size={15} />
+                  <span><strong>3D level OBJ</strong><small>Geometry export</small></span>
+                </button>
+              </div>
+            )}
+          </div>
+          <button
+            className="generate-command"
+            onClick={() => {
+              setInspectorMode("generate");
+              setInspectorOpen(true);
+            }}
+            aria-label="Generate dungeon"
+          >
+            <WandSparkles size={16} /> <span className="command-label">Generate</span>
+          </button>
+          <button
+            className="inspector-toggle"
+            onClick={() => setInspectorOpen((open) => !open)}
+            aria-label={inspectorOpen ? "Close inspector" : "Open inspector"}
+            data-tip={inspectorOpen ? "Close inspector" : "Open inspector"}
+          >
+            {inspectorOpen ? (
+              <PanelRightClose size={17} />
+            ) : (
+              <PanelRightOpen size={17} />
+            )}
+          </button>
+        </div>
+      </header>
+
+      <section
+        className={
+          inspectorOpen ? "studio-workspace" : "studio-workspace inspector-closed"
+        }
+      >
+        <nav className="group-rail" aria-label="Editor tool groups">
+          {TOOL_GROUPS.map((group) => {
+            const Icon = group.icon;
+            const active = activeGroup === group.id;
+            return (
+              <button
+                key={group.id}
+                className={active ? "is-active" : ""}
+                onClick={() => {
+                  setActiveGroup(group.id);
+                  if (!group.tools.some((entry) => entry.id === tool)) {
+                    changeTool(group.tools[0].id);
+                  }
+                }}
+                aria-pressed={active}
+                data-tip={group.label}
+              >
+                <Icon size={19} />
+                <span>{group.label}</span>
+              </button>
+            );
+          })}
+          <div className="rail-fill" />
+          <button
+            onClick={() => {
+              setInspectorMode("levels");
+              setInspectorOpen(true);
+            }}
+            data-tip="Level manager"
+          >
+            <Layers3 size={19} />
+            <span>Levels</span>
+          </button>
+        </nav>
+
+        <section className="viewport-column">
+          <div className="tool-options" aria-label="Active tool options">
+            <div className="subtools">
+              {activeGroupDefinition.tools.map((definition) => {
+                const Icon = definition.icon;
+                return (
+                  <button
+                    key={definition.id}
+                    className={tool === definition.id ? "is-active" : ""}
+                    onClick={() => changeTool(definition.id)}
+                    aria-pressed={tool === definition.id}
+                    data-tip={
+                      definition.label +
+                      " · " +
+                      definition.shortcut +
+                      ". " +
+                      definition.hint
+                    }
+                  >
+                    <Icon size={15} />
+                    <span>{definition.label}</span>
+                    <kbd>{definition.shortcut}</kbd>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="inline-options">
+              {tool === "select" && (
+                <label>
+                  <span>Selection</span>
+                  <select
+                    value={selectionMode}
+                    onChange={(event) =>
+                      setSelectionMode(event.target.value as SelectionMode)
+                    }
+                  >
+                    <option value="rectangle">Rectangle</option>
+                    <option value="room">Whole room</option>
+                    <option value="connected">Connected region</option>
+                  </select>
+                </label>
+              )}
+              {!["select", "pan", "room", "connector"].includes(tool) && (
+                <label className="brush-size">
+                  <span>Brush</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="6"
+                    value={brushRadius}
+                    onChange={(event) =>
+                      setBrushRadius(Number(event.target.value))
+                    }
+                  />
+                  <output>{brushRadius}</output>
+                </label>
+              )}
+              {tool === "elevation" && (
+                <div className="mini-segmented">
+                  {(["raise", "lower", "absolute"] as ElevationMode[]).map(
+                    (mode) => (
+                      <button
+                        key={mode}
+                        className={elevationMode === mode ? "is-active" : ""}
+                        onClick={() => setElevationMode(mode)}
+                        aria-pressed={elevationMode === mode}
+                      >
+                        {mode}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+              {tool === "room" && (
+                <>
+                  <button
+                    className="inline-value"
+                    onClick={() => setRoomRotation((rotation) => (rotation + 90) % 360)}
+                  >
+                    <RotateCw size={14} /> {roomRotation}°
+                  </button>
+                  <div className="mini-segmented">
+                    <button
+                      className={roomMode === "merge" ? "is-active" : ""}
+                      onClick={() => setRoomMode("merge")}
+                      aria-pressed={roomMode === "merge"}
+                    >
+                      Merge
+                    </button>
+                    <button
+                      className={roomMode === "replace" ? "is-active" : ""}
+                      onClick={() => setRoomMode("replace")}
+                      aria-pressed={roomMode === "replace"}
+                    >
+                      Replace
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="viewport-stage">
+            <DungeonViewport3D
+              floor={currentFloor}
+              selected={selected}
+              tool={tool}
+              viewMode={viewMode}
+              wallVisibility={wallVisibility}
+              showGrid={showGrid}
+              styles={options.styles}
+              brushRadius={brushRadius}
+              selectionMode={selectionMode}
+              roomPreview={{
+                width: activeRoomTemplate.width,
+                height: activeRoomTemplate.height,
+                shape: activeRoomTemplate.shape,
+              }}
+              cameraCommand={cameraCommand}
+              onSelectionChange={(next) => {
+                updateSelection(next);
+                if (next.size) {
+                  setInspectorMode("context");
+                  setInspectorOpen(true);
+                }
+              }}
+              onPaint={handlePaint}
+              onContextMenu={(state) => {
+                if (!selected.has(state.index)) {
+                  updateSelection(new Set([state.index]));
+                }
+                setContextMenu(state);
+              }}
+              onDropRoom={(templateId, x, y) => {
+                const source =
+                  ROOM_TEMPLATES.find((entry) => entry.id === templateId) ||
+                  activeRoomTemplate;
+                const template =
+                  roomRotation % 180 === 0
+                    ? source
+                    : {
+                        ...source,
+                        width: source.height,
+                        height: source.width,
+                      };
+                setActiveTemplate(source.id);
+                placeRoom(template, x, y);
+              }}
+              onHoverChange={setHovered}
+              onCanvasReady={(canvas) => {
+                renderCanvasRef.current = canvas;
+              }}
+            />
+
+            <div className="viewport-level">
+              <button
+                onClick={() => setLevelMenuOpen((open) => !open)}
+                aria-expanded={levelMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Choose dungeon level"
+              >
+                <Layers3 size={15} />
+                <span>
+                  <strong>
+                    {safeFloorIndex === 0 ? "B1" : "B" + (safeFloorIndex + 1)}
+                  </strong>
+                  <small>{currentFloor.name}</small>
+                </span>
+                <ChevronDown size={14} />
+              </button>
+              {levelMenuOpen && (
+                <div className="level-menu">
+                  {floors.map((floor, index) => (
+                    <button
+                      key={floor.id}
+                      className={safeFloorIndex === index ? "is-active" : ""}
+                      onClick={() => {
+                        setFloorIndex(index);
+                        setSelected(new Set());
+                        setLevelMenuOpen(false);
+                        setCameraCommand((command) => ({
+                          id: command.id + 1,
+                          type: "fit",
+                        }));
+                      }}
+                    >
+                      <span>{index === 0 ? "B1" : "B" + (index + 1)}</span>
+                      <strong>{floor.name}</strong>
+                      <small>{floor.connectors.length} links</small>
+                    </button>
+                  ))}
+                  <button
+                    className="add-level-item"
+                    onClick={() => {
+                      addLinkedLevel();
+                      setLevelMenuOpen(false);
+                    }}
+                  >
+                    <Plus size={14} /> Create linked level
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="scene-badges">
+              <span><Box size={12} /> WebGL 3D</span>
+              <span><BrickWall size={12} /> {wallVisibility === "auto" ? "Smart cutaway" : wallVisibility === "full" ? "All walls" : "Walls hidden"}</span>
+              <span><Sparkles size={12} /> PBR lighting</span>
+            </div>
+
+            {hovered && (
+              <div className="hover-readout">
+                <span
+                  className="hover-swatch"
+                  style={
+                    {
+                      "--hover-color": BIOME_BY_ID[hovered.tile.biome].color,
+                    } as CSSProperties
+                  }
+                />
+                <span>
+                  <strong>
+                    {BIOME_BY_ID[hovered.tile.biome].label}
+                  </strong>
+                  <small>
+                    {hovered.x},{hovered.y} · {hovered.tile.kind} ·{" "}
+                    {hovered.tile.elevation * 5} ft
+                  </small>
+                </span>
+              </div>
+            )}
+
+            <div className="viewport-status" role="status" aria-live="polite">
+              <span className="active-status">
+                {(() => {
+                  const Icon = activeTool.icon;
+                  return <Icon size={13} />;
+                })()}
+                <strong>{activeTool.label}</strong>
+                <span>{activeTool.hint}</span>
+              </span>
+              <span className="status-center">
+                <MousePointer2 size={12} /> Left drag edits
+                <span className="status-divider" />
+                <Hand size={12} /> Middle drag pans
+                <span className="status-divider" />
+                Wheel zooms
+              </span>
+              <span>
+                {selected.size
+                  ? selected.size + " selected"
+                  : hovered
+                    ? "Tile " + hovered.x + "," + hovered.y
+                    : status}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {inspectorOpen && (
+          <aside className="context-inspector">
+            <header className="inspector-heading">
+              <span>
+                <small>
+                  {inspectorMode === "generate"
+                    ? "DUNGEON GENERATOR"
+                    : inspectorMode === "library"
+                      ? "ROOM LIBRARY"
+                      : inspectorMode === "levels"
+                        ? "LEVEL MANAGER"
+                        : selected.size
+                          ? "SELECTION"
+                          : "TOOL SETTINGS"}
+                </small>
+                <strong>
+                  {inspectorMode === "generate"
+                    ? setupLabels[setupStep]
+                    : inspectorMode === "library"
+                      ? "Place a room"
+                      : inspectorMode === "levels"
+                        ? currentFloor.name
+                        : selected.size
+                          ? selected.size + (selected.size === 1 ? " tile" : " tiles")
+                          : activeTool.label}
+                </strong>
+              </span>
+              <button
+                onClick={() => setInspectorOpen(false)}
+                aria-label="Close inspector"
+              >
+                <X size={16} />
+              </button>
+            </header>
+
+            {inspectorMode === "generate" && (
+              <div className="inspector-content">
+                <nav className="setup-steps" aria-label="Generation steps">
+                  {setupLabels.map((label, index) => (
+                    <button
+                      key={label}
+                      className={setupStep === index ? "is-active" : ""}
+                      onClick={() => setSetupStep(index)}
+                      aria-current={setupStep === index ? "step" : undefined}
+                    >
+                      <span>{index + 1}</span>
+                      {label}
+                    </button>
+                  ))}
+                </nav>
+
+                {setupStep === 0 && (
+                  <div className="form-stack">
+                    <div className="intro-copy">
+                      Choose the base material language and how much water the
+                      generator should carve automatically.
+                    </div>
+                    <label>
+                      <span>Seed</span>
+                      <div className="input-action">
+                        <input
+                          value={options.seed}
+                          onChange={(event) =>
+                            updateOptions({
+                              seed: event.target.value.toUpperCase(),
+                            })
+                          }
+                        />
+                        <button
+                          onClick={() => updateOptions({ seed: freshSeed() })}
+                          data-tip="Randomize seed"
+                          aria-label="Randomize seed"
+                        >
+                          <Dices size={15} />
+                        </button>
+                      </div>
+                    </label>
+                    <label>
+                      <span>Primary biome</span>
+                      <select
+                        value={options.primaryBiome}
+                        onChange={(event) =>
+                          updateOptions({
+                            primaryBiome: event.target.value as BiomeId,
+                          })
+                        }
+                      >
+                        {BIOMES.map((biome) => (
+                          <option key={biome.id} value={biome.id}>
+                            {biome.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="biome-palette">
+                      {BIOMES.map((biome) => (
+                        <button
+                          key={biome.id}
+                          className={
+                            options.primaryBiome === biome.id ? "is-active" : ""
+                          }
+                          style={{ "--biome": biome.color } as CSSProperties}
+                          onClick={() =>
+                            updateOptions({ primaryBiome: biome.id })
+                          }
+                          data-tip={biome.label}
+                          aria-label={biome.label}
+                        />
+                      ))}
+                    </div>
+                    <label className="range-control">
+                      <span>
+                        Automatic water
+                        <output>{options.waterCoverage}%</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="38"
+                        value={options.waterCoverage}
+                        onChange={(event) =>
+                          updateOptions({
+                            waterCoverage: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {setupStep === 1 && (
+                  <div className="form-stack">
+                    <div className="intro-copy">
+                      Set the grid footprint, room density, and linked depth of
+                      the dungeon.
+                    </div>
+                    <div className="two-column-fields">
+                      <label>
+                        <span>Width</span>
+                        <input
+                          type="number"
+                          min="20"
+                          max="64"
+                          value={options.width}
+                          onChange={(event) =>
+                            updateOptions({
+                              width: clamp(Number(event.target.value), 20, 64),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>Height</span>
+                        <input
+                          type="number"
+                          min="16"
+                          max="48"
+                          value={options.height}
+                          onChange={(event) =>
+                            updateOptions({
+                              height: clamp(Number(event.target.value), 16, 48),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <label className="range-control">
+                      <span>
+                        Rooms per level
+                        <output>{options.roomCount}</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="4"
+                        max="22"
+                        value={options.roomCount}
+                        onChange={(event) =>
+                          updateOptions({
+                            roomCount: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="range-control">
+                      <span>
+                        Linked levels
+                        <output>{options.levels}</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="1"
+                        max="8"
+                        value={options.levels}
+                        onChange={(event) =>
+                          updateOptions({
+                            levels: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="range-control">
+                      <span>
+                        Natural ↔ built
+                        <output>{options.naturalness}% natural</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={options.naturalness}
+                        onChange={(event) =>
+                          updateOptions({
+                            naturalness: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {setupStep === 2 && (
+                  <div className="style-sections">
+                    <div className="intro-copy">
+                      Choose one option per dimension. Every choice affects 3D
+                      materials, geometry, props, or lighting.
+                    </div>
+                    {STYLE_GROUPS.map((group) => (
+                      <section key={group.label}>
+                        <span>{group.label}</span>
+                        <div>
+                          {group.values.map((style) => (
+                            <button
+                              key={style}
+                              className={
+                                options.styles.includes(style)
+                                  ? "is-active"
+                                  : ""
+                              }
+                              onClick={() => toggleStyle(style)}
+                              aria-pressed={options.styles.includes(style)}
+                            >
+                              {options.styles.includes(style) && (
+                                <Check size={12} />
+                              )}
+                              {style}
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
+
+                {setupStep === 3 && (
+                  <div className="review-panel">
+                    <div className="review-hero">
+                      <Sparkles size={22} />
+                      <strong>{BIOME_BY_ID[options.primaryBiome].label}</strong>
+                      <span>{options.styles.join(" · ") || "Neutral"}</span>
+                    </div>
+                    <dl>
+                      <div><dt>Seed</dt><dd>{options.seed}</dd></div>
+                      <div><dt>Grid</dt><dd>{options.width} × {options.height}</dd></div>
+                      <div><dt>Rooms</dt><dd>{options.roomCount} per level</dd></div>
+                      <div><dt>Levels</dt><dd>{options.levels} linked floors</dd></div>
+                      <div><dt>Water</dt><dd>{options.waterCoverage}% target</dd></div>
+                    </dl>
+                    <p>
+                      Regenerating replaces all levels, but the entire operation
+                      can be undone.
+                    </p>
+                  </div>
+                )}
+
+                <div className="setup-actions">
+                  <button
+                    className="secondary-action"
+                    disabled={setupStep === 0}
+                    onClick={() => setSetupStep(Math.max(0, setupStep - 1))}
+                  >
+                    Back
+                  </button>
+                  {setupStep < 3 ? (
+                    <button
+                      className="primary-action"
+                      onClick={() => setSetupStep(setupStep + 1)}
+                    >
+                      Continue
+                    </button>
+                  ) : (
+                    <button className="primary-action" onClick={generate}>
+                      <WandSparkles size={15} /> Generate 3D dungeon
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {inspectorMode === "library" && (
+              <div className="inspector-content">
+                <div className="intro-copy">
+                  Drag a room into the 3D scene, or choose one and click its
+                  center tile. A world-space footprint previews placement.
+                </div>
+                <label className="compact-field">
+                  <span>Room biome</span>
+                  <select
+                    value={paintBiome}
+                    onChange={(event) =>
+                      setPaintBiome(event.target.value as BiomeId)
+                    }
+                  >
+                    {BIOMES.map((biome) => (
+                      <option key={biome.id} value={biome.id}>
+                        {biome.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="room-grid">
+                  {ROOM_TEMPLATES.map((template, index) => (
+                    <button
+                      key={template.id}
+                      draggable
+                      className={
+                        activeTemplate === template.id ? "is-active" : ""
+                      }
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(
+                          "application/x-delve-room",
+                          template.id,
+                        );
+                        event.dataTransfer.effectAllowed = "copy";
+                      }}
+                      onClick={() => {
+                        setActiveTemplate(template.id);
+                        changeTool("room");
+                      }}
+                    >
+                      <span
+                        className={"room-art art-" + (index % 6)}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        <strong>{template.name}</strong>
+                        <small>
+                          {template.width} × {template.height} · {template.shape}
+                        </small>
+                      </span>
+                      <span className="drag-grip">⋮⋮</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="room-settings">
+                  <button
+                    onClick={() =>
+                      setRoomRotation((rotation) => (rotation + 90) % 360)
+                    }
+                  >
+                    <RotateCw size={14} /> Rotate {roomRotation}°
+                  </button>
+                  <div className="mini-segmented full">
+                    <button
+                      className={roomMode === "merge" ? "is-active" : ""}
+                      onClick={() => setRoomMode("merge")}
+                    >
+                      Merge
+                    </button>
+                    <button
+                      className={roomMode === "replace" ? "is-active" : ""}
+                      onClick={() => setRoomMode("replace")}
+                    >
+                      Replace
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {inspectorMode === "levels" && (
+              <div className="inspector-content">
+                <div className="level-list">
+                  {floors.map((floor, index) => (
+                    <button
+                      key={floor.id}
+                      className={safeFloorIndex === index ? "is-active" : ""}
+                      onClick={() => {
+                        setFloorIndex(index);
+                        setSelected(new Set());
+                      }}
+                    >
+                      <span>{index === 0 ? "B1" : "B" + (index + 1)}</span>
+                      <span>
+                        <strong>{floor.name}</strong>
+                        <small>
+                          {floor.rooms.length} rooms · {floor.connectors.length} connectors
+                        </small>
+                      </span>
+                      {safeFloorIndex === index && <Eye size={14} />}
+                    </button>
+                  ))}
+                </div>
+                <button className="primary-action full" onClick={addLinkedLevel}>
+                  <Plus size={15} /> Create linked level
+                </button>
+                <div className="section-divider" />
+                <div className="form-stack">
+                  <label>
+                    <span>Connector type</span>
+                    <select
+                      value={connectorKind}
+                      onChange={(event) =>
+                        setConnectorKind(
+                          event.target.value as ConnectorKind,
+                        )
+                      }
+                    >
+                      {CONNECTOR_OPTIONS.map((option) => (
+                        <option key={option.id} value={option.id}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Destination level</span>
+                    <select
+                      value={effectiveConnectorTarget}
+                      disabled={floors.length < 2}
+                      onChange={(event) =>
+                        setConnectorTarget(Number(event.target.value))
+                      }
+                    >
+                      {floors.length < 2 && (
+                        <option value={-1}>Create a linked level first</option>
+                      )}
+                      {floors.map((floor, index) => (
+                        <option
+                          key={floor.id}
+                          value={index}
+                          disabled={index === safeFloorIndex}
+                        >
+                          {index === 0 ? "B1" : "B" + (index + 1)} · {floor.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="secondary-action full"
+                    onClick={() => changeTool("connector")}
+                    disabled={floors.length < 2}
+                  >
+                    <Link2 size={14} /> Place linked connector
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {inspectorMode === "context" && (
+              <div className="inspector-content">
+                {selected.size ? (
+                  <>
+                    <div className="selection-summary">
+                      <span>
+                        <strong>{selected.size}</strong>
+                        <small>{selected.size === 1 ? "tile" : "tiles"}</small>
+                      </span>
+                      <span>
+                        <strong>
+                          {mixedBiome
+                            ? "Mixed"
+                            : selectedTiles[0]
+                              ? BIOME_BY_ID[selectedTiles[0].biome].label
+                              : "—"}
+                        </strong>
+                        <small>biome</small>
+                      </span>
+                      <span>
+                        <strong>
+                          {mixedElevation
+                            ? "Mixed"
+                            : selectedTiles[0]
+                              ? selectedTiles[0].elevation * 5 + " ft"
+                              : "—"}
+                        </strong>
+                        <small>elevation</small>
+                      </span>
+                    </div>
+                    <div className="scope-tabs">
+                      {(["selection", "room", "level", "dungeon"] as SelectionScope[]).map(
+                        (scope) => (
+                          <button
+                            key={scope}
+                            className={
+                              selectionScope === scope ? "is-active" : ""
+                            }
+                            disabled={
+                              scope === "room" && !selectedTiles[0]?.roomId
+                            }
+                            onClick={() => setSelectionScope(scope)}
+                            aria-pressed={selectionScope === scope}
+                          >
+                            {scope}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Surface</span>
+                        <select
+                          value={tileKind}
+                          onChange={(event) =>
+                            setTileKind(event.target.value as TileKind)
+                          }
+                        >
+                          <option value="floor">Walkable floor</option>
+                          <option value="water">Water</option>
+                          <option value="lava">Lava</option>
+                          <option value="void">Void</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>Biome material</span>
+                        <select
+                          value={paintBiome}
+                          onChange={(event) =>
+                            setPaintBiome(event.target.value as BiomeId)
+                          }
+                        >
+                          {BIOMES.map((biome) => (
+                            <option key={biome.id} value={biome.id}>
+                              {biome.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Elevation
+                          <output>
+                            {paintElevation > 0 ? "+" : ""}
+                            {paintElevation * 5} ft
+                          </output>
+                        </span>
+                        <input
+                          type="range"
+                          min="-3"
+                          max="6"
+                          value={paintElevation}
+                          onChange={(event) =>
+                            setPaintElevation(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      <label className="switch-field">
+                        <span>
+                          <strong>Connected materials</strong>
+                          <small>Blend with nearby compatible surfaces</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={connectedTextures}
+                          onChange={(event) =>
+                            setConnectedTextures(event.target.checked)
+                          }
+                        />
+                      </label>
+                      <button
+                        className="primary-action full"
+                        onClick={applySelectionProperties}
+                      >
+                        Apply to {selectionScope}
+                      </button>
+                    </div>
+
+                    {selectedRoom && (
+                      <>
+                        <div className="section-divider" />
+                        <div className="context-section-title">
+                          <span>
+                            <strong>{selectedRoom.name}</strong>
+                            <small>
+                              {selectedRoom.width} × {selectedRoom.height} room
+                            </small>
+                          </span>
+                        </div>
+                        <div className="two-action-row">
+                          <button onClick={duplicateSelectedRoom}>
+                            <Copy size={14} /> Duplicate
+                          </button>
+                          <button className="danger" onClick={deleteSelectedRoom}>
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    {selectedConnector && (
+                      <>
+                        <div className="section-divider" />
+                        <div className="context-section-title">
+                          <span>
+                            <strong>Level connector</strong>
+                            <small>
+                              {CONNECTOR_OPTIONS.find(
+                                (option) => option.id === selectedConnector.kind,
+                              )?.label || selectedConnector.kind}
+                            </small>
+                          </span>
+                        </div>
+                        <button
+                          className="secondary-action full"
+                          onClick={jumpToConnectorTarget}
+                        >
+                          <MapPin size={14} /> Jump to other end
+                        </button>
+                      </>
+                    )}
+                  </>
+                ) : tool === "feature" ? (
+                  <>
+                    <div className="intro-copy">
+                      Choose a prop, then click a walkable tile. Every feature
+                      uses a distinct 3D silhouette and material.
+                    </div>
+                    <div className="feature-grid">
+                      {FEATURES.map((feature) => {
+                        const Icon = feature.icon;
+                        return (
+                          <button
+                            key={feature.id}
+                            className={
+                              featureType === feature.id ? "is-active" : ""
+                            }
+                            onClick={() => setFeatureType(feature.id)}
+                            aria-pressed={featureType === feature.id}
+                          >
+                            <Icon size={20} />
+                            <span>
+                              <strong>{feature.label}</strong>
+                              <small>{feature.description}</small>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="empty-inspector">
+                      {(() => {
+                        const Icon = activeTool.icon;
+                        return <Icon size={30} />;
+                      })()}
+                      <strong>{activeTool.label}</strong>
+                      <p>{activeTool.hint}</p>
+                    </div>
+                    {tool === "biome" && (
+                      <label className="compact-field">
+                        <span>Paint biome</span>
+                        <select
+                          value={paintBiome}
+                          onChange={(event) =>
+                            setPaintBiome(event.target.value as BiomeId)
+                          }
+                        >
+                          {BIOMES.map((biome) => (
+                            <option key={biome.id} value={biome.id}>
+                              {biome.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {tool === "connector" && (
+                      <div className="form-stack">
+                        <label>
+                          <span>Connector type</span>
+                          <select
+                            value={connectorKind}
+                            onChange={(event) =>
+                              setConnectorKind(
+                                event.target.value as ConnectorKind,
+                              )
+                            }
+                          >
+                            {CONNECTOR_OPTIONS.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          <span>Destination</span>
+                          <select
+                            value={effectiveConnectorTarget}
+                            onChange={(event) =>
+                              setConnectorTarget(Number(event.target.value))
+                            }
+                          >
+                            {floors.map((floor, index) => (
+                              <option
+                                key={floor.id}
+                                value={index}
+                                disabled={index === safeFloorIndex}
+                              >
+                                {floor.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </aside>
+        )}
+      </section>
+
+      <input
+        ref={fileInputRef}
+        className="sr-only"
+        type="file"
+        accept="application/json,.json"
+        onChange={importProject}
+      />
+
+      {contextMenu && (
+        <div
+          ref={contextRef}
+          className="quick-menu"
+          role="menu"
+          style={{
+            left: Math.min(contextMenu.x, window.innerWidth - 250),
+            top: Math.min(contextMenu.y, window.innerHeight - 300),
+          }}
+        >
+          <header>
+            <span>
+              <strong>Tile {contextMenu.index % currentFloor.width}, {Math.floor(contextMenu.index / currentFloor.width)}</strong>
+              <small>{selected.size} selected</small>
+            </span>
+            <button onClick={() => setContextMenu(null)} aria-label="Close menu">
+              <X size={14} />
+            </button>
+          </header>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setInspectorMode("context");
+              setInspectorOpen(true);
+              setContextMenu(null);
+            }}
+          >
+            <SlidersHorizontal size={14} /> Edit detailed properties
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              commitProject(
+                (current) =>
+                  clearProjectIndices(
+                    current,
+                    safeFloorIndex,
+                    selectedIndices,
+                    { kind: "water", feature: undefined, connected: true },
+                  ),
+                "Paint water",
+              );
+              setContextMenu(null);
+            }}
+          >
+            <Droplets size={14} /> Convert to water
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setTool("elevation");
+              commitCurrentFloor(
+                (floor) =>
+                  paintTiles(floor, selectedIndices, {
+                    elevation: paintElevation,
+                  }),
+                "Set elevation",
+              );
+              setContextMenu(null);
+            }}
+          >
+            <Mountain size={14} /> Set to {paintElevation * 5} ft
+          </button>
+          <button
+            role="menuitem"
+            className="danger"
+            onClick={() => {
+              clearIndices(selectedIndices);
+              setContextMenu(null);
+            }}
+          >
+            <Trash2 size={14} /> Clear selected tiles
+          </button>
+        </div>
+      )}
+
+      {shortcutOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setShortcutOpen(false);
+          }}
+        >
+          <section
+            className="shortcut-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keyboard shortcuts"
+            tabIndex={-1}
+          >
+            <header>
+              <span>
+                <Keyboard size={18} />
+                <strong>Keyboard shortcuts</strong>
+              </span>
+              <button
+                onClick={() => setShortcutOpen(false)}
+                aria-label="Close shortcuts"
+              >
+                <X size={16} />
+              </button>
+            </header>
+            <div className="shortcut-grid">
+              {TOOL_GROUPS.flatMap((group) => group.tools).map((definition) => (
+                <div key={definition.id}>
+                  <span>{definition.label}</span>
+                  <kbd>{definition.shortcut}</kbd>
+                </div>
+              ))}
+              <div><span>Top-down view</span><kbd>1</kbd></div>
+              <div><span>Isometric view</span><kbd>2</kbd></div>
+              <div><span>Previous / next level</span><kbd>PgUp / PgDn</kbd></div>
+              <div><span>Fit level</span><kbd>Home</kbd></div>
+              <div><span>Undo / redo</span><kbd>Ctrl+Z / Ctrl+Shift+Z</kbd></div>
+              <div><span>Pan from any tool</span><kbd>Middle drag</kbd></div>
+            </div>
+          </section>
+        </div>
+      )}
+    </main>
+  );
+}

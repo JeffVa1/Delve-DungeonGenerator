@@ -1,0 +1,751 @@
+export type BiomeId =
+  | "stone"
+  | "cavern"
+  | "moss"
+  | "crystal"
+  | "lava"
+  | "swamp"
+  | "ice";
+
+export type TileKind = "void" | "floor" | "water" | "lava";
+
+export type ConnectorKind =
+  | "stairs-up"
+  | "stairs-down"
+  | "ladder"
+  | "hole"
+  | "portal"
+  | "arch";
+
+export interface Tile {
+  kind: TileKind;
+  biome: BiomeId;
+  elevation: number;
+  roomId?: string;
+  feature?:
+    | ConnectorKind
+    | "door"
+    | "altar"
+    | "crystal"
+    | "brazier"
+    | "fountain"
+    | "treasure"
+    | "pillar"
+    | "bridge"
+    | "trap";
+  connected: boolean;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  biome: BiomeId;
+}
+
+export interface Connector {
+  id: string;
+  x: number;
+  y: number;
+  kind: ConnectorKind;
+  targetFloorId?: string;
+}
+
+export interface DungeonFloor {
+  id: string;
+  name: string;
+  index: number;
+  width: number;
+  height: number;
+  tiles: Tile[];
+  rooms: Room[];
+  connectors: Connector[];
+}
+
+export interface DungeonOptions {
+  seed: string;
+  width: number;
+  height: number;
+  roomCount: number;
+  levels: number;
+  primaryBiome: BiomeId;
+  styles: string[];
+  waterCoverage: number;
+  naturalness: number;
+}
+
+export interface RoomTemplate {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  shape: "rect" | "round" | "cross";
+}
+
+export const BIOMES = [
+  { id: "stone", label: "Moonlit Stone", color: "#77819d" },
+  { id: "cavern", label: "Deep Cavern", color: "#49536b" },
+  { id: "moss", label: "Verdant Ruin", color: "#4d8a72" },
+  { id: "crystal", label: "Crystal Grotto", color: "#56c5da" },
+  { id: "lava", label: "Ember Rift", color: "#e66a45" },
+  { id: "swamp", label: "Sunken Mire", color: "#71815a" },
+  { id: "ice", label: "Glacial Vault", color: "#9adbea" },
+] as const satisfies ReadonlyArray<{
+  id: BiomeId;
+  label: string;
+  color: string;
+}>;
+
+export const ROOM_TEMPLATES = [
+  { id: "chamber", name: "Chamber", width: 7, height: 5, shape: "rect" },
+  { id: "rotunda", name: "Rotunda", width: 7, height: 7, shape: "round" },
+  { id: "gallery", name: "Long Gallery", width: 10, height: 4, shape: "rect" },
+  { id: "cross-vault", name: "Cross Vault", width: 9, height: 9, shape: "cross" },
+  { id: "shrine", name: "Wayside Shrine", width: 5, height: 5, shape: "round" },
+  { id: "great-hall", name: "Great Hall", width: 12, height: 6, shape: "rect" },
+] as const satisfies readonly RoomTemplate[];
+
+type Random = () => number;
+
+interface PlacedRoom {
+  room: Room;
+  shape: RoomTemplate["shape"];
+  elevation: number;
+}
+
+const BIOME_PALETTES: Record<BiomeId, readonly BiomeId[]> = {
+  stone: ["stone", "moss", "cavern"],
+  cavern: ["cavern", "stone", "crystal"],
+  moss: ["moss", "stone", "swamp"],
+  crystal: ["crystal", "cavern", "ice"],
+  lava: ["lava", "cavern", "stone"],
+  swamp: ["swamp", "moss", "cavern"],
+  ice: ["ice", "crystal", "stone"],
+};
+
+const ROOM_FEATURES: NonNullable<Tile["feature"]>[] = [
+  "altar",
+  "crystal",
+  "brazier",
+  "fountain",
+  "treasure",
+  "pillar",
+  "trap",
+];
+
+export function tileIndex(x: number, y: number, width: number): number {
+  return y * width + x;
+}
+
+export function getTile(
+  floor: DungeonFloor,
+  x: number,
+  y: number,
+): Tile | undefined {
+  if (
+    !Number.isInteger(x) ||
+    !Number.isInteger(y) ||
+    x < 0 ||
+    y < 0 ||
+    x >= floor.width ||
+    y >= floor.height
+  ) {
+    return undefined;
+  }
+  return floor.tiles[tileIndex(x, y, floor.width)];
+}
+
+export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
+  const width = clamp(Math.floor(options.width), 8, 64);
+  const height = clamp(Math.floor(options.height), 8, 48);
+  const levels = clamp(Math.floor(options.levels), 1, 8);
+  const roomCount = clamp(Math.floor(options.roomCount), 1, 40);
+  let naturalness = normalizePercent(options.naturalness);
+  if (options.styles.includes("Natural")) naturalness = clamp(naturalness + 0.18, 0, 1);
+  if (options.styles.includes("Man-made")) naturalness = clamp(naturalness - 0.18, 0, 1);
+  const floors = Array.from({ length: levels }, (_, index) =>
+    generateFloor(
+      options,
+      index,
+      width,
+      height,
+      roomCount,
+      naturalness,
+      createRandom(`${options.seed || "luminous-depths"}:floor:${index}`),
+    ),
+  );
+
+  alignFloorConnectors(
+    floors,
+    options.primaryBiome,
+    createRandom(`${options.seed || "luminous-depths"}:connectors`),
+  );
+  return floors;
+}
+
+export function stampRoom(
+  floor: DungeonFloor,
+  template: RoomTemplate,
+  x: number,
+  y: number,
+  biome: BiomeId,
+): DungeonFloor {
+  const width = Math.max(1, Math.min(Math.floor(template.width), floor.width));
+  const height = Math.max(1, Math.min(Math.floor(template.height), floor.height));
+  const originX = clamp(Math.floor(x), 0, floor.width - width);
+  const originY = clamp(Math.floor(y), 0, floor.height - height);
+  const baseId = `${template.id}-${originX}-${originY}`;
+  let id = baseId;
+  let suffix = 2;
+  while (floor.rooms.some((room) => room.id === id)) {
+    id = `${baseId}-${suffix++}`;
+  }
+
+  const tiles = floor.tiles.slice();
+  for (let dy = 0; dy < height; dy += 1) {
+    for (let dx = 0; dx < width; dx += 1) {
+      if (!insideShape(dx, dy, width, height, template.shape)) continue;
+      const index = tileIndex(originX + dx, originY + dy, floor.width);
+      const current = tiles[index];
+      tiles[index] = {
+        ...current,
+        kind: "floor",
+        biome,
+        elevation: current.kind === "void" ? 0 : current.elevation,
+        roomId: id,
+        connected: true,
+      };
+    }
+  }
+
+  const room: Room = {
+    id,
+    name: template.name,
+    x: originX,
+    y: originY,
+    width,
+    height,
+    biome,
+  };
+  return { ...floor, tiles, rooms: [...floor.rooms, room] };
+}
+
+export function paintTiles(
+  floor: DungeonFloor,
+  indices: readonly number[],
+  patch: Partial<Tile>,
+): DungeonFloor {
+  const selected = new Set(
+    indices.filter(
+      (index) =>
+        Number.isInteger(index) && index >= 0 && index < floor.tiles.length,
+    ),
+  );
+  const tiles = floor.tiles.map((tile, index) =>
+    selected.has(index) ? { ...tile, ...patch } : tile,
+  );
+  return { ...floor, tiles };
+}
+
+function generateFloor(
+  options: DungeonOptions,
+  floorIndex: number,
+  width: number,
+  height: number,
+  targetRooms: number,
+  naturalness: number,
+  random: Random,
+): DungeonFloor {
+  const tiles: Tile[] = Array.from({ length: width * height }, (): Tile => ({
+    kind: "void",
+    biome: options.primaryBiome,
+    elevation: 0,
+    connected: true,
+  }));
+  const placed: PlacedRoom[] = [];
+  const maxAttempts = Math.max(80, targetRooms * 45);
+
+  for (let attempt = 0; attempt < maxAttempts && placed.length < targetRooms; attempt += 1) {
+    const fitting = ROOM_TEMPLATES.filter(
+      (template) => template.width <= width - 3 && template.height <= height - 3,
+    );
+    const template = fitting.length
+      ? pick(fitting, random)
+      : ({ id: "chamber", name: "Chamber", width: 3, height: 3, shape: "rect" } as const);
+    const roomWidth = clamp(template.width + randomInt(random, -1, 1), 3, width - 3);
+    const roomHeight = clamp(template.height + randomInt(random, -1, 1), 3, height - 3);
+    const x = randomInt(random, 1, Math.max(1, width - roomWidth - 2));
+    const y = randomInt(random, 1, Math.max(1, height - roomHeight - 2));
+    if (placed.some(({ room }) => rectanglesOverlap(x, y, roomWidth, roomHeight, room, 1))) {
+      continue;
+    }
+
+    const biome = chooseBiome(options.primaryBiome, random);
+    const roomNumber = placed.length + 1;
+    const room: Room = {
+      id: `floor-${floorIndex + 1}-room-${roomNumber}`,
+      name: `${biomeLabel(biome)} ${template.name}`,
+      x,
+      y,
+      width: roomWidth,
+      height: roomHeight,
+      biome,
+    };
+    const shape = naturalness > 0.62 && template.shape === "rect" && random() < naturalness
+      ? "round"
+      : template.shape;
+    const elevation = randomInt(random, naturalness > 0.55 ? -2 : -1, naturalness > 0.55 ? 2 : 1);
+    const placedRoom = { room, shape, elevation } satisfies PlacedRoom;
+    placed.push(placedRoom);
+    carveRoom(tiles, placedRoom, width, height, naturalness, random);
+  }
+
+  if (placed.length === 0) {
+    const roomWidth = Math.min(5, width - 2);
+    const roomHeight = Math.min(5, height - 2);
+    const room: Room = {
+      id: `floor-${floorIndex + 1}-room-1`,
+      name: `${biomeLabel(options.primaryBiome)} Chamber`,
+      x: Math.floor((width - roomWidth) / 2),
+      y: Math.floor((height - roomHeight) / 2),
+      width: roomWidth,
+      height: roomHeight,
+      biome: options.primaryBiome,
+    };
+    const fallback = { room, shape: "rect", elevation: 0 } satisfies PlacedRoom;
+    placed.push(fallback);
+    carveRoom(tiles, fallback, width, height, 0, random);
+  }
+
+  for (let index = 1; index < placed.length; index += 1) {
+    carveCorridor(tiles, placed[index - 1], placed[index], width, height, naturalness, random);
+  }
+  addRoomFeatures(tiles, placed, width, random);
+  const floodedBonus = options.styles.includes("Flooded") ? 0.14 : 0;
+  addLiquidPools(
+    tiles,
+    width,
+    height,
+    clamp(normalizePercent(options.waterCoverage) + floodedBonus, 0, 0.55),
+    random,
+  );
+  applyStyleEffects(tiles, options.styles, random);
+
+  return {
+    id: `floor-${floorIndex + 1}`,
+    name: floorIndex === 0 ? "The Threshold" : `Depth ${floorIndex + 1}`,
+    index: floorIndex,
+    width,
+    height,
+    tiles,
+    rooms: placed.map(({ room }) => room),
+    connectors: [],
+  };
+}
+
+function applyStyleEffects(
+  tiles: Tile[],
+  styles: readonly string[],
+  random: Random,
+): void {
+  const editable = tiles.reduce<number[]>((indices, tile, index) => {
+    if (tile.kind !== "void" && !tile.feature) indices.push(index);
+    return indices;
+  }, []);
+
+  if (styles.includes("Volcanic")) {
+    const count = Math.max(2, Math.round(editable.length * 0.045));
+    shuffle(editable, random);
+    for (const index of editable.slice(0, count)) {
+      const tile = tiles[index];
+      tiles[index] = {
+        ...tile,
+        kind: random() < 0.62 ? "lava" : tile.kind,
+        biome: "lava",
+      };
+    }
+  }
+
+  if (styles.includes("Crystal-grown")) {
+    const candidates = editable.filter((index) => tiles[index].kind === "floor");
+    shuffle(candidates, random);
+    const count = Math.max(2, Math.round(candidates.length * 0.08));
+    for (const index of candidates.slice(0, count)) {
+      tiles[index] = {
+        ...tiles[index],
+        biome: "crystal",
+        ...(random() < 0.22 ? { feature: "crystal" as const } : {}),
+      };
+    }
+  }
+
+  if (styles.includes("Haunted")) {
+    const candidates = editable.filter((index) => tiles[index].kind === "floor");
+    shuffle(candidates, random);
+    for (const index of candidates.slice(0, Math.max(1, Math.round(candidates.length * 0.025)))) {
+      tiles[index] = { ...tiles[index], feature: random() < 0.5 ? "trap" : "altar" };
+    }
+  }
+
+  if (styles.includes("Ancient")) {
+    const candidates = editable.filter((index) => tiles[index].kind === "floor");
+    shuffle(candidates, random);
+    for (const index of candidates.slice(0, Math.max(1, Math.round(candidates.length * 0.018)))) {
+      tiles[index] = { ...tiles[index], feature: random() < 0.6 ? "pillar" : "altar" };
+    }
+  }
+
+  if (styles.includes("Dilapidated") && !styles.includes("New")) {
+    const candidates = editable.filter((index) => tiles[index].kind === "floor");
+    shuffle(candidates, random);
+    for (const index of candidates.slice(0, Math.round(candidates.length * 0.07))) {
+      tiles[index] = { ...tiles[index], connected: false };
+    }
+  }
+}
+
+function carveRoom(
+  tiles: Tile[],
+  placed: PlacedRoom,
+  width: number,
+  height: number,
+  naturalness: number,
+  random: Random,
+): void {
+  const { room, shape, elevation } = placed;
+  for (let dy = 0; dy < room.height; dy += 1) {
+    for (let dx = 0; dx < room.width; dx += 1) {
+      if (!insideShape(dx, dy, room.width, room.height, shape)) continue;
+      const onEdge = dx === 0 || dy === 0 || dx === room.width - 1 || dy === room.height - 1;
+      if (onEdge && naturalness > 0.45 && random() < naturalness * 0.16) continue;
+      const x = room.x + dx;
+      const y = room.y + dy;
+      if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) continue;
+      const variation = naturalness > 0.35 && random() < naturalness * 0.12
+        ? random() < 0.5 ? -1 : 1
+        : 0;
+      tiles[tileIndex(x, y, width)] = {
+        kind: "floor",
+        biome: room.biome,
+        elevation: elevation + variation,
+        roomId: room.id,
+        connected: true,
+      };
+    }
+  }
+  const centerX = room.x + Math.floor(room.width / 2);
+  const centerY = room.y + Math.floor(room.height / 2);
+  tiles[tileIndex(centerX, centerY, width)] = {
+    kind: "floor",
+    biome: room.biome,
+    elevation,
+    roomId: room.id,
+    connected: true,
+  };
+}
+
+function carveCorridor(
+  tiles: Tile[],
+  from: PlacedRoom,
+  to: PlacedRoom,
+  width: number,
+  height: number,
+  naturalness: number,
+  random: Random,
+): void {
+  const ax = from.room.x + Math.floor(from.room.width / 2);
+  const ay = from.room.y + Math.floor(from.room.height / 2);
+  const bx = to.room.x + Math.floor(to.room.width / 2);
+  const by = to.room.y + Math.floor(to.room.height / 2);
+  const corridorWidth = naturalness > 0.72 && random() < 0.28 ? 2 : 1;
+  if (random() < 0.5) {
+    carveLine(tiles, ax, ay, bx, ay, width, height, from.room.biome, from.elevation, to.elevation, corridorWidth);
+    carveLine(tiles, bx, ay, bx, by, width, height, to.room.biome, from.elevation, to.elevation, corridorWidth);
+  } else {
+    carveLine(tiles, ax, ay, ax, by, width, height, from.room.biome, from.elevation, to.elevation, corridorWidth);
+    carveLine(tiles, ax, by, bx, by, width, height, to.room.biome, from.elevation, to.elevation, corridorWidth);
+  }
+}
+
+function carveLine(
+  tiles: Tile[],
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  width: number,
+  height: number,
+  biome: BiomeId,
+  elevation1: number,
+  elevation2: number,
+  thickness: number,
+): void {
+  const distance = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+  for (let step = 0; step <= distance; step += 1) {
+    const progress = distance === 0 ? 0 : step / distance;
+    const x = Math.round(x1 + (x2 - x1) * progress);
+    const y = Math.round(y1 + (y2 - y1) * progress);
+    for (let offset = 0; offset < thickness; offset += 1) {
+      const px = x2 === x1 ? x + offset : x;
+      const py = y2 === y1 ? y + offset : y;
+      if (px <= 0 || py <= 0 || px >= width - 1 || py >= height - 1) continue;
+      const index = tileIndex(px, py, width);
+      const existing = tiles[index];
+      tiles[index] = {
+        kind: "floor",
+        biome: existing.kind === "void" ? biome : existing.biome,
+        elevation: Math.round(elevation1 + (elevation2 - elevation1) * progress),
+        ...(existing.roomId ? { roomId: existing.roomId } : {}),
+        ...(existing.feature ? { feature: existing.feature } : {}),
+        connected: true,
+      };
+    }
+  }
+}
+
+function addRoomFeatures(
+  tiles: Tile[],
+  rooms: readonly PlacedRoom[],
+  width: number,
+  random: Random,
+): void {
+  for (const { room } of rooms) {
+    if (random() > 0.48) continue;
+    const x = room.x + Math.floor(room.width / 2);
+    const y = room.y + Math.floor(room.height / 2);
+    const index = tileIndex(x, y, width);
+    if (tiles[index]?.kind !== "floor") continue;
+    const preferred = room.biome === "crystal"
+      ? "crystal"
+      : room.biome === "lava"
+        ? "brazier"
+        : room.biome === "swamp"
+          ? "fountain"
+          : pick(ROOM_FEATURES, random);
+    tiles[index] = { ...tiles[index], feature: preferred };
+  }
+}
+
+function addLiquidPools(
+  tiles: Tile[],
+  width: number,
+  height: number,
+  coverage: number,
+  random: Random,
+): void {
+  const eligible = tiles.reduce<number[]>((indices, tile, index) => {
+    if (tile.kind === "floor" && !tile.feature) indices.push(index);
+    return indices;
+  }, []);
+  const target = Math.min(eligible.length, Math.round(eligible.length * Math.min(coverage, 0.55)));
+  let filled = 0;
+  let attempts = 0;
+  while (filled < target && attempts < target * 12 + 30) {
+    attempts += 1;
+    const seed = eligible[randomInt(random, 0, eligible.length - 1)];
+    if (seed === undefined || tiles[seed].kind !== "floor" || tiles[seed].feature) continue;
+    const liquid: TileKind = tiles[seed].biome === "lava" ? "lava" : "water";
+    const poolSize = Math.min(target - filled, randomInt(random, 3, 10));
+    const frontier = [seed];
+    const seen = new Set<number>();
+    let poolFilled = 0;
+    while (frontier.length && poolFilled < poolSize && filled < target) {
+      const frontierIndex = randomInt(random, 0, frontier.length - 1);
+      const index = frontier.splice(frontierIndex, 1)[0];
+      if (seen.has(index)) continue;
+      seen.add(index);
+      const tile = tiles[index];
+      if (tile.kind !== "floor" || tile.feature) continue;
+      tiles[index] = { ...tile, kind: liquid, connected: true };
+      filled += 1;
+      poolFilled += 1;
+      const x = index % width;
+      const y = Math.floor(index / width);
+      const neighbors = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
+      shuffle(neighbors, random);
+      for (const [nx, ny] of neighbors) {
+        if (nx > 0 && ny > 0 && nx < width - 1 && ny < height - 1 && random() < 0.86) {
+          frontier.push(tileIndex(nx, ny, width));
+        }
+      }
+    }
+  }
+}
+
+function alignFloorConnectors(
+  floors: DungeonFloor[],
+  fallbackBiome: BiomeId,
+  random: Random,
+): void {
+  for (let level = 0; level < floors.length - 1; level += 1) {
+    const upper = floors[level];
+    const lower = floors[level + 1];
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (let y = 1; y < upper.height - 1; y += 1) {
+      for (let x = 1; x < upper.width - 1; x += 1) {
+        const upperTile = upper.tiles[tileIndex(x, y, upper.width)];
+        const lowerTile = lower.tiles[tileIndex(x, y, lower.width)];
+        const clear = !upper.connectors.some((connector) => Math.abs(connector.x - x) + Math.abs(connector.y - y) < 4)
+          && !lower.connectors.some((connector) => Math.abs(connector.x - x) + Math.abs(connector.y - y) < 4);
+        if (clear && upperTile.kind === "floor" && lowerTile.kind === "floor" && !upperTile.feature && !lowerTile.feature) {
+          candidates.push({ x, y });
+        }
+      }
+    }
+    const anchor = candidates.length
+      ? pick(candidates, random)
+      : findFallbackAnchor(upper, lower, random);
+    ensureFloorAnchor(upper, anchor.x, anchor.y, fallbackBiome);
+    ensureFloorAnchor(lower, anchor.x, anchor.y, fallbackBiome);
+    const upperIndex = tileIndex(anchor.x, anchor.y, upper.width);
+    const lowerIndex = tileIndex(anchor.x, anchor.y, lower.width);
+    upper.tiles[upperIndex] = { ...upper.tiles[upperIndex], kind: "floor", feature: "stairs-down" };
+    lower.tiles[lowerIndex] = { ...lower.tiles[lowerIndex], kind: "floor", feature: "stairs-up" };
+    upper.connectors.push({
+      id: `${upper.id}-to-${lower.id}`,
+      x: anchor.x,
+      y: anchor.y,
+      kind: "stairs-down",
+      targetFloorId: lower.id,
+    });
+    lower.connectors.push({
+      id: `${lower.id}-to-${upper.id}`,
+      x: anchor.x,
+      y: anchor.y,
+      kind: "stairs-up",
+      targetFloorId: upper.id,
+    });
+  }
+}
+
+function findFallbackAnchor(
+  upper: DungeonFloor,
+  lower: DungeonFloor,
+  random: Random,
+): { x: number; y: number } {
+  const existing = [...upper.connectors, ...lower.connectors];
+  const options: Array<{ x: number; y: number }> = [];
+  for (let y = 2; y < upper.height - 2; y += 1) {
+    for (let x = 2; x < upper.width - 2; x += 1) {
+      if (existing.every((connector) => Math.abs(connector.x - x) + Math.abs(connector.y - y) >= 4)) {
+        options.push({ x, y });
+      }
+    }
+  }
+  return options.length
+    ? pick(options, random)
+    : { x: Math.floor(upper.width / 2), y: Math.floor(upper.height / 2) };
+}
+
+function ensureFloorAnchor(
+  floor: DungeonFloor,
+  x: number,
+  y: number,
+  fallbackBiome: BiomeId,
+): void {
+  const anchorIndex = tileIndex(x, y, floor.width);
+  if (floor.tiles[anchorIndex]?.kind === "floor") return;
+  let nearest: { x: number; y: number; distance: number } | undefined;
+  floor.tiles.forEach((tile, index) => {
+    if (tile.kind !== "floor") return;
+    const candidateX = index % floor.width;
+    const candidateY = Math.floor(index / floor.width);
+    const distance = Math.abs(candidateX - x) + Math.abs(candidateY - y);
+    if (!nearest || distance < nearest.distance) nearest = { x: candidateX, y: candidateY, distance };
+  });
+  const start = nearest ?? { x, y, distance: 0 };
+  carveLine(floor.tiles, start.x, start.y, x, start.y, floor.width, floor.height, fallbackBiome, 0, 0, 1);
+  carveLine(floor.tiles, x, start.y, x, y, floor.width, floor.height, fallbackBiome, 0, 0, 1);
+}
+
+function insideShape(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  shape: RoomTemplate["shape"],
+): boolean {
+  if (shape === "rect") return true;
+  if (shape === "cross") {
+    const verticalWidth = Math.max(1, Math.ceil(width / 3));
+    const horizontalHeight = Math.max(1, Math.ceil(height / 3));
+    return Math.abs(x - (width - 1) / 2) < verticalWidth / 2
+      || Math.abs(y - (height - 1) / 2) < horizontalHeight / 2;
+  }
+  const radiusX = Math.max(1, (width - 1) / 2);
+  const radiusY = Math.max(1, (height - 1) / 2);
+  const normalizedX = (x - (width - 1) / 2) / radiusX;
+  const normalizedY = (y - (height - 1) / 2) / radiusY;
+  return normalizedX * normalizedX + normalizedY * normalizedY <= 1.08;
+}
+
+function rectanglesOverlap(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  room: Room,
+  padding: number,
+): boolean {
+  return x - padding < room.x + room.width
+    && x + width + padding > room.x
+    && y - padding < room.y + room.height
+    && y + height + padding > room.y;
+}
+
+function chooseBiome(primary: BiomeId, random: Random): BiomeId {
+  if (random() < 0.68) return primary;
+  return pick(BIOME_PALETTES[primary], random);
+}
+
+function biomeLabel(biome: BiomeId): string {
+  return BIOMES.find((entry) => entry.id === biome)?.label ?? biome;
+}
+
+function hashSeed(value: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function createRandom(seed: string): Random {
+  let state = hashSeed(seed) || 0x6d2b79f5;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let result = state;
+    result = Math.imul(result ^ (result >>> 15), result | 1);
+    result ^= result + Math.imul(result ^ (result >>> 7), result | 61);
+    return ((result ^ (result >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomInt(random: Random, minimum: number, maximum: number): number {
+  if (maximum <= minimum) return minimum;
+  return Math.floor(random() * (maximum - minimum + 1)) + minimum;
+}
+
+function pick<T>(items: readonly T[], random: Random): T {
+  return items[randomInt(random, 0, items.length - 1)];
+}
+
+function shuffle<T>(items: T[], random: Random): void {
+  for (let index = items.length - 1; index > 0; index -= 1) {
+    const swapIndex = randomInt(random, 0, index);
+    [items[index], items[swapIndex]] = [items[swapIndex], items[index]];
+  }
+}
+
+function normalizePercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return clamp(value / 100, 0, 1);
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
+}
