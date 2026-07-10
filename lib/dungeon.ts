@@ -111,6 +111,7 @@ export interface DungeonOptions {
   styles: string[];
   waterCoverage: number;
   naturalness: number;
+  heightVariance: number;
 }
 
 export interface RoomTemplate {
@@ -199,6 +200,7 @@ export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
   const height = clamp(Math.floor(options.height), 8, 48);
   const levels = clamp(Math.floor(options.levels), 1, 8);
   const roomCount = clamp(Math.floor(options.roomCount), 1, 40);
+  const heightVariance = normalizePercent(options.heightVariance ?? 12);
   let naturalness = normalizePercent(options.naturalness);
   if (options.styles.includes("Natural")) naturalness = clamp(naturalness + 0.18, 0, 1);
   if (options.styles.includes("Man-made")) naturalness = clamp(naturalness - 0.18, 0, 1);
@@ -210,6 +212,7 @@ export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
       height,
       roomCount,
       naturalness,
+      heightVariance,
       createRandom(`${options.seed || "luminous-depths"}:floor:${index}`),
     ),
   );
@@ -293,6 +296,7 @@ function generateFloor(
   height: number,
   targetRooms: number,
   naturalness: number,
+  heightVariance: number,
   random: Random,
 ): DungeonFloor {
   const tiles: Tile[] = Array.from({ length: width * height }, (): Tile => ({
@@ -333,10 +337,28 @@ function generateFloor(
     const shape = naturalness > 0.62 && template.shape === "rect" && random() < naturalness
       ? "round"
       : template.shape;
-    const elevation = randomInt(random, naturalness > 0.55 ? -2 : -1, naturalness > 0.55 ? 2 : 1);
+    const previousElevation = placed.at(-1)?.elevation ?? 0;
+    const maximumStep = heightVariance > 0.72 ? 2 : 1;
+    const elevation =
+      placed.length > 0 && random() < heightVariance * 0.72
+        ? clamp(
+            previousElevation +
+              (random() < 0.5 ? -1 : 1) * randomInt(random, 1, maximumStep),
+            -2,
+            2,
+          )
+        : previousElevation;
     const placedRoom = { room, shape, elevation } satisfies PlacedRoom;
     placed.push(placedRoom);
-    carveRoom(tiles, placedRoom, width, height, naturalness, random);
+    carveRoom(
+      tiles,
+      placedRoom,
+      width,
+      height,
+      naturalness,
+      heightVariance,
+      random,
+    );
   }
 
   if (placed.length === 0) {
@@ -353,7 +375,7 @@ function generateFloor(
     };
     const fallback = { room, shape: "rect", elevation: 0 } satisfies PlacedRoom;
     placed.push(fallback);
-    carveRoom(tiles, fallback, width, height, 0, random);
+    carveRoom(tiles, fallback, width, height, 0, 0, random);
   }
 
   for (let index = 1; index < placed.length; index += 1) {
@@ -449,6 +471,7 @@ function carveRoom(
   width: number,
   height: number,
   naturalness: number,
+  heightVariance: number,
   random: Random,
 ): void {
   const { room, shape, elevation } = placed;
@@ -460,7 +483,7 @@ function carveRoom(
       const x = room.x + dx;
       const y = room.y + dy;
       if (x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1) continue;
-      const variation = naturalness > 0.35 && random() < naturalness * 0.12
+      const variation = heightVariance > 0.58 && random() < heightVariance * 0.08
         ? random() < 0.5 ? -1 : 1
         : 0;
       tiles[tileIndex(x, y, width)] = {

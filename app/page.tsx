@@ -136,6 +136,7 @@ const DEFAULT_OPTIONS: DungeonOptions = {
   styles: ["Ancient", "Dilapidated", "Crystal-grown"],
   waterCoverage: 14,
   naturalness: 62,
+  heightVariance: 12,
 };
 
 const DEFAULT_LIGHTING: GlobalLightingState = {
@@ -306,6 +307,13 @@ const TOOL_GROUPS: Array<{
         shortcut: "K",
         hint: "Place a paired stair, ladder, hole, arch, or portal.",
       },
+      {
+        id: "erase-structures",
+        label: "Erase structures",
+        icon: Eraser,
+        shortcut: "J",
+        hint: "Remove doors and linked connectors without deleting their tiles.",
+      },
     ],
   },
   {
@@ -320,6 +328,13 @@ const TOOL_GROUPS: Array<{
         shortcut: "P",
         hint: "Preview a prop, then release to place it on one tile.",
       },
+      {
+        id: "erase-features",
+        label: "Erase features",
+        icon: Eraser,
+        shortcut: "Q",
+        hint: "Remove props and decorations while preserving tile geometry.",
+      },
     ],
   },
   {
@@ -333,6 +348,13 @@ const TOOL_GROUPS: Array<{
         icon: Lightbulb,
         shortcut: "I",
         hint: "Choose a fixture, preview its tile, then release to place it.",
+      },
+      {
+        id: "erase-lighting",
+        label: "Erase lights",
+        icon: Eraser,
+        shortcut: "U",
+        hint: "Remove light fixtures and their light settings without changing tiles.",
       },
     ],
   },
@@ -547,7 +569,9 @@ function validateProjectFile(value: unknown): value is {
     options.styles.length > 12 ||
     !options.styles.every((style) => typeof style === "string" && style.length <= 40) ||
     !numericOption("waterCoverage", 0, 45) ||
-    !numericOption("naturalness", 0, 100)
+    !numericOption("naturalness", 0, 100) ||
+    (options.heightVariance !== undefined &&
+      !numericOption("heightVariance", 0, 100))
   ) {
     return false;
   }
@@ -840,6 +864,7 @@ export default function Home() {
     useState<SelectionScope>("selection");
   const [paintBiome, setPaintBiome] = useState<BiomeId>("crystal");
   const [paintElevation, setPaintElevation] = useState(1);
+  const [overrideFloorElevation, setOverrideFloorElevation] = useState(false);
   const [elevationStep, setElevationStep] = useState(1);
   const [elevationMode, setElevationMode] =
     useState<ElevationMode>("absolute");
@@ -875,8 +900,6 @@ export default function Home() {
   const [lavaRoughness, setLavaRoughness] = useState(0.48);
   const [lavaEdgeStyle, setLavaEdgeStyle] =
     useState<"organic" | "tile">("organic");
-  const [eraseMode, setEraseMode] =
-    useState<"everything" | "features" | "lights">("everything");
   const [activeTemplate, setActiveTemplate] = useState("chamber");
   const [roomRotation, setRoomRotation] = useState(0);
   const [roomMode, setRoomMode] = useState<"merge" | "replace">("merge");
@@ -884,6 +907,13 @@ export default function Home() {
     useState<InspectorMode>("context");
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [setupStep, setSetupStep] = useState(0);
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [generatorDraft, setGeneratorDraft] = useState<DungeonOptions>(() => ({
+    ...DEFAULT_OPTIONS,
+    styles: [...DEFAULT_OPTIONS.styles],
+  }));
+  const [infoCardCollapsed, setInfoCardCollapsed] = useState(false);
+  const [infoTileIndex, setInfoTileIndex] = useState<number | null>(null);
   const [levelMenuOpen, setLevelMenuOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
@@ -1055,16 +1085,9 @@ export default function Home() {
 
   const updateOptions = useCallback(
     (patch: Partial<DungeonOptions>) => {
-      commitProject(
-        (current) => ({
-          ...current,
-          options: { ...current.options, ...patch },
-        }),
-        "Update generator settings",
-        "generator-options",
-      );
+      setGeneratorDraft((current) => ({ ...current, ...patch }));
     },
-    [commitProject],
+    [],
   );
 
   const updateGlobalLighting = useCallback(
@@ -1302,7 +1325,7 @@ export default function Home() {
   );
 
   const handlePaint = useCallback(
-    (rawIndices: number[]) => {
+    (rawIndices: number[], context?: { anchorIndex: number }) => {
       if (!rawIndices.length) return;
       if (tool === "room") {
         const index = rawIndices[0];
@@ -1328,29 +1351,57 @@ export default function Home() {
         return;
       }
       if (tool === "erase") {
-        if (eraseMode === "lights") {
-          commitCurrentFloor(
-            (floor) =>
-              paintTiles(floor, indices, {
-                lightFixture: undefined,
-                light: undefined,
-              }),
-            "Remove lights",
-            "erase-lights",
-          );
-        } else if (eraseMode === "features") {
-          commitProject(
-            (current) =>
-              clearProjectIndices(current, safeFloorIndex, indices, {
-                feature: undefined,
-                door: undefined,
-              }),
-            "Remove features",
-            "erase-features:floor:" + safeFloorIndex,
-          );
-        } else {
-          clearIndices(indices);
+        clearIndices(indices);
+        return;
+      }
+      if (tool === "erase-lighting") {
+        commitCurrentFloor(
+          (floor) =>
+            paintTiles(floor, indices, {
+              lightFixture: undefined,
+              light: undefined,
+            }),
+          "Remove lights",
+          "erase-lights",
+        );
+        return;
+      }
+      if (tool === "erase-features") {
+        const featureIndices = indices.filter((index) =>
+          FEATURES.some((feature) => feature.id === currentFloor.tiles[index]?.feature),
+        );
+        if (!featureIndices.length) {
+          announce("No removable features in this stroke");
+          return;
         }
+        commitCurrentFloor(
+          (floor) => paintTiles(floor, featureIndices, { feature: undefined }),
+          "Remove features",
+          "erase-features",
+        );
+        return;
+      }
+      if (tool === "erase-structures") {
+        const structureIndices = indices.filter((index) => {
+          const feature = currentFloor.tiles[index]?.feature;
+          return (
+            feature === "door" ||
+            CONNECTOR_OPTIONS.some((option) => option.id === feature)
+          );
+        });
+        if (!structureIndices.length) {
+          announce("No doors or connectors in this stroke");
+          return;
+        }
+        commitProject(
+          (current) =>
+            clearProjectIndices(current, safeFloorIndex, structureIndices, {
+              feature: undefined,
+              door: undefined,
+            }),
+          "Remove structures",
+          "erase-structures:floor:" + safeFloorIndex,
+        );
         return;
       }
       if (tool === "elevation" && elevationMode !== "absolute") {
@@ -1372,10 +1423,31 @@ export default function Home() {
       let patch: Partial<Tile> | null = null;
       let label = "Edit tiles";
       if (tool === "floor") {
+        const selectedElevation = selectedIndices
+          .map((index) => currentFloor.tiles[index])
+          .find((tile) => tile?.kind !== "void")?.elevation;
+        const anchorIndex = context?.anchorIndex ?? indices[0];
+        const anchorTile = currentFloor.tiles[anchorIndex];
+        const anchorX = anchorIndex % currentFloor.width;
+        const nearbyElevation = [
+          anchorIndex - 1,
+          anchorIndex + 1,
+          anchorIndex - currentFloor.width,
+          anchorIndex + currentFloor.width,
+        ]
+          .filter((index) => index >= 0 && index < currentFloor.tiles.length)
+          .filter((index) => Math.abs((index % currentFloor.width) - anchorX) <= 1)
+          .map((index) => currentFloor.tiles[index])
+          .find((tile) => tile.kind !== "void")?.elevation;
+        const snappedElevation =
+          selectedElevation ??
+          (anchorTile?.kind !== "void" ? anchorTile.elevation : undefined) ??
+          nearbyElevation ??
+          0;
         patch = {
           kind: "floor",
           biome: paintBiome,
-          elevation: paintElevation,
+          elevation: overrideFloorElevation ? paintElevation : snappedElevation,
           connected: connectedTextures,
           liquid: undefined,
         };
@@ -1489,7 +1561,6 @@ export default function Home() {
       doorStyle,
       elevationMode,
       elevationStep,
-      eraseMode,
       featureType,
       lavaColor,
       lavaEdgeStyle,
@@ -1504,9 +1575,11 @@ export default function Home() {
       lightType,
       paintBiome,
       paintElevation,
+      overrideFloorElevation,
       placeConnector,
       placeRoom,
       safeFloorIndex,
+      selectedIndices,
       tool,
       waterColor,
       waterEdgeStyle,
@@ -1702,7 +1775,11 @@ export default function Home() {
     commitProject(
       (current) => ({
         ...current,
-        floors: generateDungeon(current.options),
+        options: {
+          ...generatorDraft,
+          styles: [...generatorDraft.styles],
+        },
+        floors: generateDungeon(generatorDraft),
       }),
       "Generate dungeon",
     );
@@ -1710,14 +1787,15 @@ export default function Home() {
     setSelected(new Set());
     setViewMode("iso");
     setWallVisibility("auto");
-    setInspectorOpen(false);
+    setGeneratorOpen(false);
+    setInspectorMode("context");
     setTool("select");
     setActiveGroup("navigate");
     setCameraCommand((command) => ({
       id: command.id + 1,
       type: "fit",
     }));
-  }, [commitProject]);
+  }, [commitProject, generatorDraft]);
 
   const addLinkedLevel = useCallback(() => {
     if (floors.length >= 8) {
@@ -1913,6 +1991,20 @@ export default function Home() {
     }
   };
 
+  const openGenerator = () => {
+    const currentOptions = projectRef.current.options;
+    setGeneratorDraft({
+      ...currentOptions,
+      heightVariance: currentOptions.heightVariance ?? 12,
+      styles: [...currentOptions.styles],
+    });
+    setSetupStep(0);
+    setInspectorMode("generate");
+    setGeneratorOpen(true);
+    setFileMenuOpen(false);
+    setLevelMenuOpen(false);
+  };
+
   const applyLightPresetValues = (fixture: LightFeature) => {
     const preset = LIGHTING_OPTIONS.find((option) => option.id === fixture);
     if (!preset) return;
@@ -1939,23 +2031,23 @@ export default function Home() {
   const toggleStyle = (style: string) => {
     const group = STYLE_GROUPS.find((entry) => entry.values.includes(style));
     const withoutGroup = group
-      ? options.styles.filter((entry) => !group.values.includes(entry))
-      : options.styles;
-    const nextStyles = options.styles.includes(style)
+      ? generatorDraft.styles.filter((entry) => !group.values.includes(entry))
+      : generatorDraft.styles;
+    const nextStyles = generatorDraft.styles.includes(style)
       ? withoutGroup
       : [...withoutGroup, style];
     updateOptions({
       styles: nextStyles,
       naturalness:
         style === "Natural"
-          ? Math.max(options.naturalness, 78)
+          ? Math.max(generatorDraft.naturalness, 78)
           : style === "Man-made"
-            ? Math.min(options.naturalness, 28)
-            : options.naturalness,
+            ? Math.min(generatorDraft.naturalness, 28)
+            : generatorDraft.naturalness,
       waterCoverage:
         style === "Flooded"
-          ? Math.max(options.waterCoverage, 26)
-          : options.waterCoverage,
+          ? Math.max(generatorDraft.waterCoverage, 26)
+          : generatorDraft.waterCoverage,
     });
   };
 
@@ -2033,7 +2125,10 @@ export default function Home() {
       }
       commitProject(
         () => ({
-          options: parsed.options,
+          options: {
+            ...parsed.options,
+            heightVariance: parsed.options.heightVariance ?? 12,
+          },
           floors: parsed.floors,
           lighting: {
             ...DEFAULT_LIGHTING,
@@ -2103,6 +2198,9 @@ export default function Home() {
       p: "feature",
       i: "lighting",
       x: "erase",
+      q: "erase-features",
+      u: "erase-lighting",
+      j: "erase-structures",
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -2113,6 +2211,13 @@ export default function Home() {
       }
       if (shortcutOpen) {
         if (event.key === "Escape") setShortcutOpen(false);
+        return;
+      }
+      if (generatorOpen) {
+        if (event.key === "Escape") {
+          setGeneratorOpen(false);
+          setInspectorMode("context");
+        }
         return;
       }
       const key = event.key.toLowerCase();
@@ -2175,7 +2280,7 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [floors.length, redo, shortcutOpen, undo]);
+  }, [floors.length, generatorOpen, redo, shortcutOpen, undo]);
 
   const setupLabels = ["Environment", "Structure", "Style", "Review"];
   const mixedBiome =
@@ -2186,15 +2291,56 @@ export default function Home() {
     selectedTiles.some(
       (tile) => tile.elevation !== selectedTiles[0].elevation,
     );
+  const fallbackInfoIndex = currentFloor.tiles.findIndex(
+    (tile) => tile.kind !== "void",
+  );
+  const activeInfoIndex =
+    infoTileIndex !== null && currentFloor.tiles[infoTileIndex]
+      ? infoTileIndex
+      : selectedIndices[0] ?? (fallbackInfoIndex >= 0 ? fallbackInfoIndex : 0);
+  const infoTile = currentFloor.tiles[activeInfoIndex];
+  const infoX = activeInfoIndex % currentFloor.width;
+  const infoY = Math.floor(activeInfoIndex / currentFloor.width);
+  const infoRoom = infoTile?.roomId
+    ? currentFloor.rooms.find((room) => room.id === infoTile.roomId)
+    : undefined;
+  const infoConnector = currentFloor.connectors.find(
+    (connector) => connector.x === infoX && connector.y === infoY,
+  );
+  const infoFeature = FEATURES.find((feature) => feature.id === infoTile?.feature);
+  const infoLight = LIGHTING_OPTIONS.find(
+    (light) => light.id === infoTile?.lightFixture,
+  );
+  const infoConnectorType = CONNECTOR_OPTIONS.find(
+    (connector) => connector.id === infoTile?.feature,
+  );
+  const infoDestination = infoConnector?.targetFloorId
+    ? floors.find((floor) => floor.id === infoConnector.targetFloorId)
+    : undefined;
+  const connectedNeighborCount = [
+    [infoX - 1, infoY],
+    [infoX + 1, infoY],
+    [infoX, infoY - 1],
+    [infoX, infoY + 1],
+  ].filter(([x, y]) => {
+    if (x < 0 || y < 0 || x >= currentFloor.width || y >= currentFloor.height) {
+      return false;
+    }
+    const neighbor = currentFloor.tiles[tileIndex(x, y, currentFloor.width)];
+    return (
+      infoTile?.connected &&
+      neighbor.connected &&
+      neighbor.kind === infoTile.kind &&
+      neighbor.biome === infoTile.biome &&
+      neighbor.elevation === infoTile.elevation
+    );
+  }).length;
   return (
     <main className="studio-shell">
       <header className="command-bar">
         <button
           className="studio-brand"
-          onClick={() => {
-            setInspectorMode("generate");
-            setInspectorOpen(true);
-          }}
+          onClick={openGenerator}
           aria-label="Open dungeon generator"
         >
           <span className="brand-cube"><Box size={19} /></span>
@@ -2407,10 +2553,7 @@ export default function Home() {
           </div>
           <button
             className="generate-command"
-            onClick={() => {
-              setInspectorMode("generate");
-              setInspectorOpen(true);
-            }}
+            onClick={openGenerator}
             aria-label="Generate dungeon"
           >
             <WandSparkles size={16} /> <span className="command-label">Generate</span>
@@ -2432,7 +2575,9 @@ export default function Home() {
 
       <section
         className={
-          inspectorOpen ? "studio-workspace" : "studio-workspace inspector-closed"
+          inspectorOpen && !generatorOpen
+            ? "studio-workspace"
+            : "studio-workspace inspector-closed"
         }
       >
         <nav className="group-rail" aria-label="Editor tool groups">
@@ -2514,6 +2659,15 @@ export default function Home() {
                       </button>
                       );
                     })}
+                    <button
+                      className={tool === "erase-lighting" ? "is-active" : ""}
+                      onClick={() => changeTool("erase-lighting")}
+                      aria-pressed={tool === "erase-lighting"}
+                      title="Remove light fixtures without altering tiles or props"
+                    >
+                      <Eraser size={15} />
+                      <span>Erase lights</span>
+                    </button>
                   </>
                 )
                 : activeGroupDefinition.tools.map((definition) => {
@@ -2683,6 +2837,7 @@ export default function Home() {
               onSelectionChange={(next) => {
                 updateSelection(next);
                 if (next.size) {
+                  setInfoTileIndex(next.values().next().value ?? null);
                   setInspectorMode("context");
                   setInspectorOpen(true);
                 }
@@ -2709,7 +2864,10 @@ export default function Home() {
                 setActiveTemplate(source.id);
                 placeRoom(template, x, y);
               }}
-              onHoverChange={setHovered}
+              onHoverChange={(next) => {
+                setHovered(next);
+                if (next) setInfoTileIndex(next.index);
+              }}
               onCanvasReady={(canvas) => {
                 renderCanvasRef.current = canvas;
               }}
@@ -2769,26 +2927,78 @@ export default function Home() {
               <span><BrickWall size={12} /> {wallVisibility === "auto" ? "Smart cutaway" : wallVisibility === "full" ? "All walls" : "Walls hidden"}</span>
             </div>
 
-            {hovered && (
-              <div className="hover-readout">
-                <span
-                  className="hover-swatch"
-                  style={
-                    {
-                      "--hover-color": BIOME_BY_ID[hovered.tile.biome].color,
-                    } as CSSProperties
-                  }
-                />
-                <span>
-                  <strong>
-                    {BIOME_BY_ID[hovered.tile.biome].label}
-                  </strong>
-                  <small>
-                    {hovered.x},{hovered.y} · {hovered.tile.kind} ·{" "}
-                    {hovered.tile.elevation * 5} ft
-                  </small>
-                </span>
-              </div>
+            {infoTile && (
+              <section
+                className={
+                  infoCardCollapsed
+                    ? "tile-info-card is-collapsed"
+                    : "tile-info-card"
+                }
+                aria-label="Tile information"
+              >
+                <button
+                  className="tile-info-heading"
+                  onClick={() => setInfoCardCollapsed((collapsed) => !collapsed)}
+                  aria-expanded={!infoCardCollapsed}
+                >
+                  <span
+                    className="hover-swatch"
+                    style={
+                      {
+                        "--hover-color": BIOME_BY_ID[infoTile.biome].color,
+                      } as CSSProperties
+                    }
+                  />
+                  <span>
+                    <small>Tile {infoX}, {infoY}</small>
+                    <strong>{infoRoom?.name ?? BIOME_BY_ID[infoTile.biome].label}</strong>
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+                {!infoCardCollapsed && (
+                  <div className="tile-info-content">
+                    <dl className="tile-info-metrics">
+                      <div>
+                        <dt>Surface</dt>
+                        <dd>{infoTile.kind === "void" ? "Empty space" : infoTile.kind}</dd>
+                      </div>
+                      <div>
+                        <dt>Elevation</dt>
+                        <dd>{infoTile.elevation > 0 ? "+" : ""}{infoTile.elevation * 5} ft</dd>
+                      </div>
+                      <div>
+                        <dt>Material</dt>
+                        <dd>{BIOME_BY_ID[infoTile.biome].label}</dd>
+                      </div>
+                      <div>
+                        <dt>Connections</dt>
+                        <dd>{infoTile.connected ? `${connectedNeighborCount} smooth edges` : "Disconnected"}</dd>
+                      </div>
+                    </dl>
+                    <div className="tile-object-list">
+                      <span>Objects on this tile</span>
+                      {infoFeature && (
+                        <div><Sparkles size={13} /><span><strong>{infoFeature.label}</strong><small>{infoFeature.description}</small></span></div>
+                      )}
+                      {infoTile.feature === "door" && (
+                        <div><DoorOpen size={13} /><span><strong>{infoTile.door?.style ?? "Wood"} door</strong><small>{infoTile.door?.state ?? "closed"} · {infoTile.door?.orientation ?? "automatic orientation"}</small></span></div>
+                      )}
+                      {infoConnectorType && (
+                        <div><Link2 size={13} /><span><strong>{infoConnectorType.label}</strong><small>{infoDestination ? `Links to ${infoDestination.name}` : "Unlinked entrance or exit"}</small></span></div>
+                      )}
+                      {infoLight && (
+                        <div><Lightbulb size={13} /><span><strong>{infoLight.label}</strong><small>{infoTile.light?.intensity.toFixed(1) ?? infoLight.intensity.toFixed(1)} brightness · {infoTile.light?.radius ?? infoLight.radius} tile range</small></span></div>
+                      )}
+                      {(infoTile.kind === "water" || infoTile.kind === "lava") && (
+                        <div><Waves size={13} /><span><strong>{infoTile.kind === "water" ? "Water pool" : "Lava flow"}</strong><small>{infoTile.liquid?.edgeStyle === "tile" ? "Square tile edges" : "Dynamic organic edges"} · {Math.round((infoTile.liquid?.opacity ?? 1) * 100)}% opacity</small></span></div>
+                      )}
+                      {!infoFeature && infoTile.feature !== "door" && !infoConnectorType && !infoLight && infoTile.kind !== "water" && infoTile.kind !== "lava" && (
+                        <p>No placed objects</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
             )}
 
             <div className="viewport-status" role="status" aria-live="polite">
@@ -2831,8 +3041,28 @@ export default function Home() {
           </div>
         </section>
 
-        {inspectorOpen && (
-          <aside className="context-inspector">
+        {generatorOpen && (
+          <button
+            className="generator-backdrop"
+            onClick={() => {
+              setGeneratorOpen(false);
+              setInspectorMode("context");
+            }}
+            aria-label="Cancel dungeon generation"
+          />
+        )}
+
+        {(inspectorOpen || generatorOpen) && (
+          <aside
+            className={
+              generatorOpen
+                ? "context-inspector generator-dialog"
+                : "context-inspector"
+            }
+            role={generatorOpen ? "dialog" : undefined}
+            aria-modal={generatorOpen ? true : undefined}
+            aria-label={generatorOpen ? "Dungeon generator" : undefined}
+          >
             <header className="inspector-heading">
               <span>
                 <small>
@@ -2861,7 +3091,14 @@ export default function Home() {
                 </strong>
               </span>
               <button
-                onClick={() => setInspectorOpen(false)}
+                onClick={() => {
+                  if (generatorOpen) {
+                    setGeneratorOpen(false);
+                    setInspectorMode("context");
+                  } else {
+                    setInspectorOpen(false);
+                  }
+                }}
                 aria-label="Close inspector"
               >
                 <X size={16} />
@@ -2894,7 +3131,7 @@ export default function Home() {
                       <span>Seed</span>
                       <div className="input-action">
                         <input
-                          value={options.seed}
+                          value={generatorDraft.seed}
                           onChange={(event) =>
                             updateOptions({
                               seed: event.target.value.toUpperCase(),
@@ -2913,7 +3150,7 @@ export default function Home() {
                     <label>
                       <span>Primary biome</span>
                       <select
-                        value={options.primaryBiome}
+                        value={generatorDraft.primaryBiome}
                         onChange={(event) =>
                           updateOptions({
                             primaryBiome: event.target.value as BiomeId,
@@ -2932,7 +3169,7 @@ export default function Home() {
                         <button
                           key={biome.id}
                           className={
-                            options.primaryBiome === biome.id ? "is-active" : ""
+                            generatorDraft.primaryBiome === biome.id ? "is-active" : ""
                           }
                           style={{ "--biome": biome.color } as CSSProperties}
                           onClick={() =>
@@ -2946,13 +3183,13 @@ export default function Home() {
                     <label className="range-control">
                       <span>
                         Automatic water
-                        <output>{options.waterCoverage}%</output>
+                        <output>{generatorDraft.waterCoverage}%</output>
                       </span>
                       <input
                         type="range"
                         min="0"
                         max="38"
-                        value={options.waterCoverage}
+                        value={generatorDraft.waterCoverage}
                         onChange={(event) =>
                           updateOptions({
                             waterCoverage: Number(event.target.value),
@@ -2976,7 +3213,7 @@ export default function Home() {
                           type="number"
                           min="20"
                           max="64"
-                          value={options.width}
+                          value={generatorDraft.width}
                           onChange={(event) =>
                             updateOptions({
                               width: clamp(Number(event.target.value), 20, 64),
@@ -2990,7 +3227,7 @@ export default function Home() {
                           type="number"
                           min="16"
                           max="48"
-                          value={options.height}
+                          value={generatorDraft.height}
                           onChange={(event) =>
                             updateOptions({
                               height: clamp(Number(event.target.value), 16, 48),
@@ -3002,13 +3239,13 @@ export default function Home() {
                     <label className="range-control">
                       <span>
                         Rooms per level
-                        <output>{options.roomCount}</output>
+                        <output>{generatorDraft.roomCount}</output>
                       </span>
                       <input
                         type="range"
                         min="4"
                         max="22"
-                        value={options.roomCount}
+                        value={generatorDraft.roomCount}
                         onChange={(event) =>
                           updateOptions({
                             roomCount: Number(event.target.value),
@@ -3019,13 +3256,13 @@ export default function Home() {
                     <label className="range-control">
                       <span>
                         Linked levels
-                        <output>{options.levels}</output>
+                        <output>{generatorDraft.levels}</output>
                       </span>
                       <input
                         type="range"
                         min="1"
                         max="8"
-                        value={options.levels}
+                        value={generatorDraft.levels}
                         onChange={(event) =>
                           updateOptions({
                             levels: Number(event.target.value),
@@ -3036,19 +3273,40 @@ export default function Home() {
                     <label className="range-control">
                       <span>
                         Natural ↔ built
-                        <output>{options.naturalness}% natural</output>
+                        <output>{generatorDraft.naturalness}% natural</output>
                       </span>
                       <input
                         type="range"
                         min="0"
                         max="100"
-                        value={options.naturalness}
+                        value={generatorDraft.naturalness}
                         onChange={(event) =>
                           updateOptions({
                             naturalness: Number(event.target.value),
                           })
                         }
                       />
+                    </label>
+                    <label className="range-control">
+                      <span>
+                        Height variance
+                        <output>{generatorDraft.heightVariance}%</output>
+                      </span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={generatorDraft.heightVariance}
+                        onChange={(event) =>
+                          updateOptions({
+                            heightVariance: Number(event.target.value),
+                          })
+                        }
+                      />
+                      <small className="field-help">
+                        Low values keep each room level and introduce only
+                        occasional stepped transitions between rooms.
+                      </small>
                     </label>
                   </div>
                 )}
@@ -3067,14 +3325,14 @@ export default function Home() {
                             <button
                               key={style}
                               className={
-                                options.styles.includes(style)
+                                generatorDraft.styles.includes(style)
                                   ? "is-active"
                                   : ""
                               }
                               onClick={() => toggleStyle(style)}
-                              aria-pressed={options.styles.includes(style)}
+                              aria-pressed={generatorDraft.styles.includes(style)}
                             >
-                              {options.styles.includes(style) && (
+                              {generatorDraft.styles.includes(style) && (
                                 <Check size={12} />
                               )}
                               {style}
@@ -3090,15 +3348,16 @@ export default function Home() {
                   <div className="review-panel">
                     <div className="review-hero">
                       <Sparkles size={22} />
-                      <strong>{BIOME_BY_ID[options.primaryBiome].label}</strong>
-                      <span>{options.styles.join(" · ") || "Neutral"}</span>
+                      <strong>{BIOME_BY_ID[generatorDraft.primaryBiome].label}</strong>
+                      <span>{generatorDraft.styles.join(" · ") || "Neutral"}</span>
                     </div>
                     <dl>
-                      <div><dt>Seed</dt><dd>{options.seed}</dd></div>
-                      <div><dt>Grid</dt><dd>{options.width} × {options.height}</dd></div>
-                      <div><dt>Rooms</dt><dd>{options.roomCount} per level</dd></div>
-                      <div><dt>Levels</dt><dd>{options.levels} linked floors</dd></div>
-                      <div><dt>Water</dt><dd>{options.waterCoverage}% target</dd></div>
+                      <div><dt>Seed</dt><dd>{generatorDraft.seed}</dd></div>
+                      <div><dt>Grid</dt><dd>{generatorDraft.width} × {generatorDraft.height}</dd></div>
+                      <div><dt>Rooms</dt><dd>{generatorDraft.roomCount} per level</dd></div>
+                      <div><dt>Levels</dt><dd>{generatorDraft.levels} linked floors</dd></div>
+                      <div><dt>Water</dt><dd>{generatorDraft.waterCoverage}% target</dd></div>
+                      <div><dt>Height variance</dt><dd>{generatorDraft.heightVariance}%</dd></div>
                     </dl>
                     <p>
                       Regenerating replaces all levels, but the entire operation
@@ -3867,24 +4126,44 @@ export default function Home() {
                         />
                       </label>
                       {tool === "floor" && (
-                        <label className="range-control">
-                          <span>
-                            Elevation
-                            <output>
-                              {paintElevation > 0 ? "+" : ""}
-                              {paintElevation * 5} ft
-                            </output>
-                          </span>
-                          <input
-                            type="range"
-                            min="-3"
-                            max="6"
-                            value={paintElevation}
-                            onChange={(event) =>
-                              setPaintElevation(Number(event.target.value))
-                            }
-                          />
-                        </label>
+                        <>
+                          <label className="switch-field">
+                            <span>
+                              <strong>Override snapped elevation</strong>
+                              <small>
+                                Off uses the selected tile, stroke origin, or
+                                nearest neighboring surface
+                              </small>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={overrideFloorElevation}
+                              onChange={(event) =>
+                                setOverrideFloorElevation(event.target.checked)
+                              }
+                            />
+                          </label>
+                          {overrideFloorElevation && (
+                            <label className="range-control">
+                              <span>
+                                Manual elevation
+                                <output>
+                                  {paintElevation > 0 ? "+" : ""}
+                                  {paintElevation * 5} ft
+                                </output>
+                              </span>
+                              <input
+                                type="range"
+                                min="-3"
+                                max="6"
+                                value={paintElevation}
+                                onChange={(event) =>
+                                  setPaintElevation(Number(event.target.value))
+                                }
+                              />
+                            </label>
+                          )}
+                        </>
                       )}
                       <label className="switch-field">
                         <span>
@@ -4543,28 +4822,39 @@ export default function Home() {
                       </>
                     )}
                   </>
-                ) : tool === "erase" ? (
+                ) : [
+                    "erase",
+                    "erase-features",
+                    "erase-lighting",
+                    "erase-structures",
+                  ].includes(tool) ? (
                   <>
                     <div className="intro-copy">
-                      Choose exactly what the brush removes. Linked connectors
-                      remain consistent across floors; deletion applies on release.
+                      {tool === "erase"
+                        ? "Erase tile geometry and everything placed on it."
+                        : tool === "erase-features"
+                          ? "Remove props and decorations without changing the tile, its lights, or structures."
+                          : tool === "erase-lighting"
+                            ? "Remove light fixtures and their illumination without changing any other tile content."
+                            : "Remove doors and paired level connectors while preserving the floor beneath them."}
+                      {" "}The stroke previews first and applies on release.
                     </div>
                     <div className="form-stack">
-                      <label>
-                        <span>Erase target</span>
-                        <select
-                          value={eraseMode}
-                          onChange={(event) =>
-                            setEraseMode(
-                              event.target.value as typeof eraseMode,
-                            )
-                          }
-                        >
-                          <option value="everything">Everything</option>
-                          <option value="features">Features and connectors</option>
-                          <option value="lights">Lights only</option>
-                        </select>
-                      </label>
+                      <div className="compact-control-group">
+                        <span>
+                          <strong>Removal scope</strong>
+                          <small>Only the active eraser category is affected</small>
+                        </span>
+                        <span className="control-value">
+                          {tool === "erase"
+                            ? "Whole tile"
+                            : tool === "erase-features"
+                              ? "Features"
+                              : tool === "erase-lighting"
+                                ? "Lighting"
+                                : "Structures"}
+                        </span>
+                      </div>
                       <label className="range-control">
                         <span>
                           Brush size <output>{brushRadius}</output>

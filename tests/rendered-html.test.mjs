@@ -62,7 +62,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /function createOrganicLiquidJunctionMesh/);
   assert.match(viewport, /function createElevationWallMaterial/);
   assert.match(viewport, /function supportsPaintStroke/);
-  assert.match(viewport, /propsRef\.current\.onPaint\(\[\.\.\.drag\.painted\]\)/);
+  assert.match(viewport, /propsRef\.current\.onPaint\(\[\.\.\.drag\.painted\],\s*\{/);
+  assert.match(viewport, /kind:\s*"boundary"\s*\|\s*"elevation"/);
+  assert.match(viewport, /wall\.kind === "elevation"/);
   assert.match(viewport, /lightFixture/);
   assert.match(viewport, /edgeStyle === "organic"/);
   assert.match(viewport, /luminous-pbr-floor-atlas\.png/);
@@ -79,4 +81,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Reset orbit angle/);
   assert.match(page, /Door material/);
   assert.match(page, /Wall sconce/);
+  assert.match(page, /Override snapped elevation/);
+  assert.match(page, /Height variance/);
+  assert.match(page, /Erase structures/);
+  assert.match(page, /Tile information/);
+  assert.match(page, /generator-dialog/);
 });

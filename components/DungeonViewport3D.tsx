@@ -32,7 +32,10 @@ export type ViewportTool =
   | "feature"
   | "lighting"
   | "pan"
-  | "erase";
+  | "erase"
+  | "erase-features"
+  | "erase-lighting"
+  | "erase-structures";
 
 export interface GlobalLightingOptions {
   ambientIntensity?: number;
@@ -84,7 +87,7 @@ export interface DungeonViewport3DProps {
   styles: string[];
   brushRadius: number;
   onSelectionChange: (selected: Set<number>) => void;
-  onPaint: (indices: number[]) => void;
+  onPaint: (indices: number[], context?: { anchorIndex: number }) => void;
   onContextMenu: (state: { index: number; x: number; y: number }) => void;
   onDropRoom: (templateId: string, x: number, y: number) => void;
   onHoverChange: (hovered: HoveredTile | null) => void;
@@ -175,6 +178,7 @@ interface WallRecord {
   normal: THREE.Vector3;
   bottom: number;
   height: number;
+  kind: "boundary" | "elevation";
 }
 
 interface AnimatedObject {
@@ -794,7 +798,9 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       if (drag.mode === "paint") {
         const cancelled = event.type === "pointercancel";
         if (!cancelled && drag.painted.size) {
-          propsRef.current.onPaint([...drag.painted]);
+          propsRef.current.onPaint([...drag.painted], {
+            anchorIndex: drag.startHit.index,
+          });
         }
         const state = stateRef.current;
         if (state) {
@@ -1126,6 +1132,7 @@ function buildDungeonWorld(
       entry.indices.length,
     );
     mesh.name = `${entry.biome} ${entry.kind} tiles`;
+    const groupedIndices = new Set(entry.indices);
     const matrix = new THREE.Matrix4();
     const quaternion = new THREE.Quaternion();
     const scale = new THREE.Vector3();
@@ -1139,6 +1146,27 @@ function buildDungeonWorld(
       const organic =
         (tile.kind === "water" || tile.kind === "lava") &&
         (tile as RenderTile).liquid?.edgeStyle === "organic";
+      const joins = (candidate: number) => {
+        const neighbor = floor.tiles[candidate];
+        return (
+          tile.connected &&
+          neighbor?.connected &&
+          neighbor.elevation === tile.elevation &&
+          groupedIndices.has(candidate)
+        );
+      };
+      const joinsWest = x > 0 && joins(index - 1);
+      const joinsEast = x < floor.width - 1 && joins(index + 1);
+      const joinsNorth = y > 0 && joins(index - floor.width);
+      const joinsSouth = y < floor.height - 1 && joins(index + floor.width);
+      const westExtent = joinsWest ? 0.5 : 0.47;
+      const eastExtent = joinsEast ? 0.5 : 0.47;
+      const northExtent = joinsNorth ? 0.5 : 0.47;
+      const southExtent = joinsSouth ? 0.5 : 0.47;
+      const clusterScaleX = (westExtent + eastExtent) / 0.94;
+      const clusterScaleZ = (northExtent + southExtent) / 0.94;
+      const clusterOffsetX = (eastExtent - westExtent) / 2;
+      const clusterOffsetZ = (southExtent - northExtent) / 2;
       quaternion.setFromEuler(
         new THREE.Euler(
           broken ? ((index % 3) - 1) * 0.018 : 0,
@@ -1151,15 +1179,23 @@ function buildDungeonWorld(
         ),
       );
       scale.set(
-        organic ? 0.92 + ((index * 7) % 5) * 0.035 : broken ? 0.9 : 1,
+        organic
+          ? 0.92 + ((index * 7) % 5) * 0.035
+          : broken
+            ? 0.9
+            : clusterScaleX,
         1,
-        organic ? 0.94 + ((index * 11) % 5) * 0.03 : broken ? 0.9 : 1,
+        organic
+          ? 0.94 + ((index * 11) % 5) * 0.03
+          : broken
+            ? 0.9
+            : clusterScaleZ,
       );
       matrix.compose(
         new THREE.Vector3(
-          tileWorldX(x, floor.width),
+          tileWorldX(x, floor.width) + (organic || broken ? 0 : clusterOffsetX),
           top - depth / 2 + (tile.kind === "water" ? 0.025 : tile.kind === "lava" ? 0.035 : 0),
-          tileWorldZ(y, floor.height),
+          tileWorldZ(y, floor.height) + (organic || broken ? 0 : clusterOffsetZ),
         ),
         quaternion,
         scale,
@@ -1405,6 +1441,7 @@ function buildWalls(
     bottom: number,
     height: number,
     material: THREE.Material,
+    kind: WallRecord["kind"],
   ) => {
     const mesh = new THREE.Mesh(
       axis === "x" ? wallXGeometry : wallZGeometry,
@@ -1420,6 +1457,7 @@ function buildWalls(
       normal: new THREE.Vector3(normalX, 0, normalZ),
       bottom,
       height,
+      kind,
     });
   };
 
@@ -1455,6 +1493,7 @@ function buildWalls(
         top,
         WALL_HEIGHT,
         exteriorMaterialFor(tile.biome),
+        "boundary",
       );
     }
 
@@ -1468,8 +1507,8 @@ function buildWalls(
       const neighborTop = neighbor.elevation * ELEVATION_STEP;
       const currentHigher = top > neighborTop;
       const higherTile = currentHigher ? tile : neighbor;
-      const bottom = Math.min(top, neighborTop);
-      const height = Math.abs(top - neighborTop);
+      const bottom = Math.min(top, neighborTop) - TILE_DEPTH;
+      const height = Math.abs(top - neighborTop) + TILE_DEPTH;
       addWall(
         worldX + (axis === "x" ? 0.5 : 0),
         worldZ + (axis === "z" ? 0.5 : 0),
@@ -1479,6 +1518,7 @@ function buildWalls(
         bottom,
         height,
         stepMaterialFor(higherTile),
+        "elevation",
       );
     }
   });
@@ -2638,6 +2678,12 @@ function updateWalls(state: SceneState, visibility: WallVisibility) {
   toCamera.y = 0;
   if (toCamera.lengthSq() > 0.0001) toCamera.normalize();
   for (const wall of state.walls) {
+    if (wall.kind === "elevation") {
+      wall.mesh.scale.y = wall.height;
+      wall.mesh.position.y = wall.bottom + wall.height / 2;
+      wall.mesh.visible = true;
+      continue;
+    }
     wall.mesh.scale.y = wall.height * heightScale;
     wall.mesh.position.y = wall.bottom + (wall.height * heightScale) / 2;
     if (visibility === "hidden") {

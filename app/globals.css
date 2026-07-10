@@ -884,6 +884,166 @@ button:disabled {
   display: block;
 }
 
+.tile-info-card {
+  position: absolute;
+  z-index: 17;
+  top: 52px;
+  right: 14px;
+  width: min(330px, calc(100% - 28px));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: rgba(7, 15, 20, 0.9);
+  box-shadow: 0 14px 42px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+}
+
+.tile-info-card.is-collapsed {
+  width: min(245px, calc(100% - 28px));
+}
+
+.tile-info-heading {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 18px;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.tile-info-heading:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.tile-info-heading > span:nth-child(2) {
+  min-width: 0;
+}
+
+.tile-info-heading small,
+.tile-info-heading strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-info-heading small {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tile-info-heading strong {
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tile-info-heading > svg {
+  color: var(--muted);
+  transition: transform 140ms ease;
+}
+
+.tile-info-card:not(.is-collapsed) .tile-info-heading > svg {
+  transform: rotate(180deg);
+}
+
+.tile-info-content {
+  padding: 0 10px 11px;
+  border-top: 1px solid var(--line);
+}
+
+.tile-info-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+  padding: 8px 0;
+}
+
+.tile-info-metrics > div {
+  min-width: 0;
+  padding: 6px 7px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.tile-info-metrics > div:nth-child(2n) {
+  border-right: 0;
+}
+
+.tile-info-metrics > div:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.tile-info-metrics dt,
+.tile-info-metrics dd {
+  margin: 0;
+}
+
+.tile-info-metrics dt {
+  color: var(--muted);
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.tile-info-metrics dd {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 8.5px;
+  text-overflow: ellipsis;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.tile-object-list {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.tile-object-list > span {
+  color: var(--muted);
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.tile-object-list > div {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding-top: 7px;
+  color: var(--cyan);
+}
+
+.tile-object-list strong,
+.tile-object-list small {
+  display: block;
+}
+
+.tile-object-list strong {
+  color: var(--text-soft);
+  font-size: 8.5px;
+}
+
+.tile-object-list small,
+.tile-object-list p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 7.5px;
+}
+
 .hover-readout strong {
   color: var(--text);
   font-size: 9px;
@@ -2122,6 +2282,66 @@ input[type="checkbox"]:checked::after {
   padding: 20px;
   background: rgba(2, 5, 7, 0.72);
   backdrop-filter: blur(8px);
+}
+
+.generator-backdrop {
+  position: fixed;
+  z-index: 170;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: rgba(1, 4, 6, 0.72);
+  cursor: default;
+  backdrop-filter: blur(5px);
+}
+
+.context-inspector.generator-dialog {
+  position: fixed;
+  z-index: 175;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  grid-template-rows: 58px minmax(0, 1fr);
+  width: min(820px, calc(100vw - 40px));
+  height: min(720px, calc(100dvh - 40px));
+  min-height: 0;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  border: 1px solid rgba(96, 164, 169, 0.38);
+  border-radius: 12px;
+  background: #091319;
+  box-shadow: 0 30px 100px rgba(0, 0, 0, 0.62);
+}
+
+.generator-dialog .inspector-heading {
+  height: 58px;
+  padding: 0 18px;
+}
+
+.generator-dialog .inspector-content {
+  padding: 18px 22px 22px;
+}
+
+.generator-dialog .setup-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.generator-dialog .form-stack,
+.generator-dialog .style-sections,
+.generator-dialog .review-panel {
+  max-width: 640px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.generator-dialog .setup-actions {
+  max-width: 640px;
+  margin-right: auto;
+  margin-left: auto;
 }
 
 .shortcut-dialog {
