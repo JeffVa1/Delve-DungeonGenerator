@@ -223,7 +223,7 @@ const EXPANSION_FEATURE_MODEL_QUALITY = Object.fromEntries(
       requiredParts: ["expansion-base", "expansion-primary", "expansion-detail"],
     },
   ]),
-) as Record<ExpansionProceduralModelId, FeatureModelQualitySpec>;
+) as unknown as Record<ExpansionProceduralModelId, FeatureModelQualitySpec>;
 
 const FEATURE_MODEL_QUALITY: Record<ProceduralModelId, FeatureModelQualitySpec> = {
   ...CORE_FEATURE_MODEL_QUALITY,

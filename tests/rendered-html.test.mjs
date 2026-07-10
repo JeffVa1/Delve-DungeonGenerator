@@ -42,7 +42,10 @@ test("server-renders the DELVE 3D editor shell", async () => {
   assert.doesNotMatch(html, /PBR lighting/i);
   assert.match(html, />Lighting</);
   assert.match(html, /Middle drag pans/);
-  assert.match(html, /property="og:image" content="\/og\.png"/);
+  assert.match(
+    html,
+    /property="og:image" content="https?:\/\/[^\"]+\/og\.png"/,
+  );
 });
 
 test("ships the renderer, editing workflows, and generated art", async () => {
