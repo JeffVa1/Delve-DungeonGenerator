@@ -23,6 +23,7 @@ import {
   ImageDown,
   Keyboard,
   Layers3,
+  Lightbulb,
   Link2,
   MapPin,
   Menu,
@@ -39,6 +40,7 @@ import {
   Shapes,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   Undo2,
   Upload,
@@ -68,12 +70,19 @@ import type {
   ConnectorKind,
   DungeonFloor,
   DungeonOptions,
+  LightFeature,
   RoomTemplate,
   Tile,
   TileKind,
 } from "@/lib/dungeon";
 
-type ToolGroupId = "navigate" | "layout" | "terrain" | "structure" | "features";
+type ToolGroupId =
+  | "navigate"
+  | "layout"
+  | "terrain"
+  | "structure"
+  | "features"
+  | "lighting";
 type InspectorMode = "generate" | "context" | "library" | "levels";
 type SelectionMode = "rectangle" | "room" | "connected";
 type SelectionScope = "selection" | "room" | "level" | "dungeon";
@@ -91,6 +100,17 @@ type FeatureType =
 interface ProjectState {
   options: DungeonOptions;
   floors: DungeonFloor[];
+  lighting: GlobalLightingState;
+}
+
+interface GlobalLightingState {
+  ambientIntensity: number;
+  hemisphereIntensity: number;
+  keyIntensity: number;
+  exposure: number;
+  skyColor: string;
+  groundColor: string;
+  keyColor: string;
 }
 
 interface HistoryEntry {
@@ -116,9 +136,20 @@ const DEFAULT_OPTIONS: DungeonOptions = {
   naturalness: 62,
 };
 
+const DEFAULT_LIGHTING: GlobalLightingState = {
+  ambientIntensity: 1.35,
+  hemisphereIntensity: 2.55,
+  keyIntensity: 3.45,
+  exposure: 1.38,
+  skyColor: "#bfefff",
+  groundColor: "#344653",
+  keyColor: "#e8fbff",
+};
+
 const INITIAL_PROJECT: ProjectState = {
   options: DEFAULT_OPTIONS,
   floors: generateDungeon(DEFAULT_OPTIONS),
+  lighting: DEFAULT_LIGHTING,
 };
 
 const TOOL_GROUPS: Array<{
@@ -252,6 +283,20 @@ const TOOL_GROUPS: Array<{
       },
     ],
   },
+  {
+    id: "lighting",
+    label: "Lighting",
+    icon: Lightbulb,
+    tools: [
+      {
+        id: "lighting",
+        label: "Place light",
+        icon: Lightbulb,
+        shortcut: "I",
+        hint: "Choose a fixture, then click a tile to place an independent light.",
+      },
+    ],
+  },
 ];
 
 const STYLE_GROUPS = [
@@ -284,6 +329,26 @@ const FEATURES: Array<{
   { id: "pillar", label: "Pillars", icon: Columns3, description: "Structural column set" },
   { id: "bridge", label: "Bridge", icon: Link2, description: "Raised crossing" },
   { id: "trap", label: "Trap rune", icon: CircleDot, description: "Glowing floor trigger" },
+];
+
+const LIGHTING_OPTIONS: Array<{
+  id: LightFeature;
+  label: string;
+  icon: LucideIcon;
+  color: string;
+  intensity: number;
+  radius: number;
+  flicker: boolean;
+  description: string;
+}> = [
+  { id: "torch", label: "Torch", icon: Flame, color: "#ff9a52", intensity: 2.8, radius: 5, flicker: true, description: "Warm standing flame" },
+  { id: "wall-sconce", label: "Wall sconce", icon: Lightbulb, color: "#ffb06a", intensity: 2.4, radius: 4, flicker: true, description: "Wall-mounted torch" },
+  { id: "campfire", label: "Campfire", icon: Flame, color: "#ff7548", intensity: 4.2, radius: 7, flicker: true, description: "Broad firelight" },
+  { id: "brazier", label: "Brazier", icon: Flame, color: "#ff6a36", intensity: 3.6, radius: 6, flicker: true, description: "Raised ritual flame" },
+  { id: "lantern", label: "Lantern", icon: Lightbulb, color: "#ffd79a", intensity: 2.1, radius: 4, flicker: false, description: "Steady warm lamp" },
+  { id: "candelabra", label: "Candles", icon: Columns3, color: "#ffc978", intensity: 1.5, radius: 3, flicker: true, description: "Soft clustered candles" },
+  { id: "magic-orb", label: "Arcane orb", icon: Sparkles, color: "#9f7cff", intensity: 3.2, radius: 6, flicker: false, description: "Violet magical glow" },
+  { id: "crystal-lamp", label: "Crystal lamp", icon: Gem, color: "#4fe9f0", intensity: 2.8, radius: 5, flicker: false, description: "Cool crystalline light" },
 ];
 
 const BIOME_BY_ID = Object.fromEntries(
@@ -345,6 +410,9 @@ function clearProjectIndices(
     kind: "void",
     elevation: 0,
     feature: undefined,
+    lightFixture: undefined,
+    light: undefined,
+    liquid: undefined,
     roomId: undefined,
   },
 ): ProjectState {
@@ -391,6 +459,7 @@ function validateProjectFile(value: unknown): value is {
   schemaVersion: number;
   options: DungeonOptions;
   floors: DungeonFloor[];
+  lighting?: GlobalLightingState;
 } {
   const isRecord = (entry: unknown): entry is Record<string, unknown> =>
     Boolean(entry) && typeof entry === "object" && !Array.isArray(entry);
@@ -409,6 +478,9 @@ function validateProjectFile(value: unknown): value is {
     ...FEATURES.map((feature) => feature.id),
   ]);
   const validConnectors = new Set(CONNECTOR_OPTIONS.map((option) => option.id));
+  const validLightFixtures = new Set(LIGHTING_OPTIONS.map((option) => option.id));
+  const validOrientations = new Set(["auto", "north", "east", "south", "west"]);
+  const validEdgeStyles = new Set(["organic", "tile"]);
   const options = value.options;
   const numericOption = (name: string, minimum: number, maximum: number) =>
     typeof options[name] === "number" &&
@@ -432,6 +504,26 @@ function validateProjectFile(value: unknown): value is {
     !numericOption("naturalness", 0, 100)
   ) {
     return false;
+  }
+  if (value.lighting !== undefined) {
+    if (!isRecord(value.lighting)) return false;
+    const lighting = value.lighting;
+    const bounded = (name: string, minimum: number, maximum: number) =>
+      typeof lighting[name] === "number" &&
+      Number.isFinite(lighting[name]) &&
+      (lighting[name] as number) >= minimum &&
+      (lighting[name] as number) <= maximum;
+    if (
+      !bounded("ambientIntensity", 0.4, 4) ||
+      !bounded("hemisphereIntensity", 0.4, 5) ||
+      !bounded("keyIntensity", 0.4, 6) ||
+      !bounded("exposure", 0.6, 2.5) ||
+      !["skyColor", "groundColor", "keyColor"].every(
+        (name) => typeof lighting[name] === "string" && (lighting[name] as string).length <= 32,
+      )
+    ) {
+      return false;
+    }
   }
 
   if (!value.floors.every(isRecord)) return false;
@@ -482,19 +574,66 @@ function validateProjectFile(value: unknown): value is {
           room.y + room.height <= floor.height &&
           validBiomes.has(room.biome),
       );
-    const tilesValid = floor.tiles.every((tile) =>
-      isRecord(tile) &&
-      validKinds.has(tile.kind as string) &&
-      validBiomes.has(tile.biome as BiomeId) &&
-      typeof tile.elevation === "number" &&
-      Number.isFinite(tile.elevation) &&
-      tile.elevation >= -3 &&
-      tile.elevation <= 6 &&
-      typeof tile.connected === "boolean" &&
-      (tile.feature === undefined || validFeatures.has(tile.feature as string)) &&
-      (tile.roomId === undefined ||
-        (typeof tile.roomId === "string" && roomIds.has(tile.roomId))),
-    );
+    const liquidStyles = new Set<string>();
+    const tilesValid = floor.tiles.every((tile) => {
+      if (!isRecord(tile)) return false;
+      const hasFixture = tile.lightFixture !== undefined;
+      const lightValid = !hasFixture
+        ? tile.light === undefined
+        : validLightFixtures.has(tile.lightFixture as LightFeature) &&
+          isRecord(tile.light) &&
+          typeof tile.light.color === "string" &&
+          tile.light.color.length <= 32 &&
+          typeof tile.light.intensity === "number" &&
+          Number.isFinite(tile.light.intensity) &&
+          tile.light.intensity >= 0.1 &&
+          tile.light.intensity <= 10 &&
+          typeof tile.light.radius === "number" &&
+          Number.isFinite(tile.light.radius) &&
+          tile.light.radius >= 1 &&
+          tile.light.radius <= 20 &&
+          typeof tile.light.flicker === "boolean" &&
+          typeof tile.light.castsShadows === "boolean" &&
+          validOrientations.has(tile.light.orientation as string);
+      const liquidValid =
+        tile.liquid === undefined ||
+        (isRecord(tile.liquid) &&
+          typeof tile.liquid.color === "string" &&
+          tile.liquid.color.length <= 32 &&
+          typeof tile.liquid.opacity === "number" &&
+          Number.isFinite(tile.liquid.opacity) &&
+          tile.liquid.opacity >= 0.1 &&
+          tile.liquid.opacity <= 1 &&
+          typeof tile.liquid.roughness === "number" &&
+          Number.isFinite(tile.liquid.roughness) &&
+          tile.liquid.roughness >= 0 &&
+          tile.liquid.roughness <= 1 &&
+          validEdgeStyles.has(tile.liquid.edgeStyle as string));
+      if (liquidValid && isRecord(tile.liquid)) {
+        liquidStyles.add(
+          [
+            tile.liquid.color,
+            tile.liquid.opacity,
+            tile.liquid.roughness,
+            tile.liquid.edgeStyle,
+          ].join(":"),
+        );
+      }
+      return (
+        validKinds.has(tile.kind as string) &&
+        validBiomes.has(tile.biome as BiomeId) &&
+        typeof tile.elevation === "number" &&
+        Number.isFinite(tile.elevation) &&
+        tile.elevation >= -3 &&
+        tile.elevation <= 6 &&
+        typeof tile.connected === "boolean" &&
+        (tile.feature === undefined || validFeatures.has(tile.feature as string)) &&
+        (tile.roomId === undefined ||
+          (typeof tile.roomId === "string" && roomIds.has(tile.roomId))) &&
+        lightValid &&
+        liquidValid
+      );
+    });
     const connectorsValid = floor.connectors.every(
       (connector) =>
         isRecord(connector) &&
@@ -508,7 +647,7 @@ function validateProjectFile(value: unknown): value is {
         connector.y < floor.height &&
         (!connector.targetFloorId || ids.has(connector.targetFloorId)),
     );
-    return roomsValid && tilesValid && connectorsValid;
+    return roomsValid && tilesValid && connectorsValid && liquidStyles.size <= 64;
   });
   if (!floorsValid) return false;
 
@@ -530,9 +669,9 @@ function makeTopDownSvg(floor: DungeonFloor) {
       const y = Math.floor(index / floor.width) * size;
       const fill =
         tile.kind === "water"
-          ? "#1699aa"
+          ? tile.liquid?.color || "#1699aa"
           : tile.kind === "lava"
-            ? "#e6532d"
+            ? tile.liquid?.color || "#e6532d"
             : BIOME_BY_ID[tile.biome].color;
       return (
         '<rect x="' +
@@ -646,6 +785,7 @@ export default function Home() {
     useState<SelectionScope>("selection");
   const [paintBiome, setPaintBiome] = useState<BiomeId>("crystal");
   const [paintElevation, setPaintElevation] = useState(1);
+  const [elevationStep, setElevationStep] = useState(1);
   const [elevationMode, setElevationMode] =
     useState<ElevationMode>("absolute");
   const [connectedTextures, setConnectedTextures] = useState(true);
@@ -654,6 +794,26 @@ export default function Home() {
     useState<ConnectorKind>("stairs-down");
   const [connectorTarget, setConnectorTarget] = useState(1);
   const [featureType, setFeatureType] = useState<FeatureType>("crystal");
+  const [lightType, setLightType] = useState<LightFeature>("torch");
+  const [lightColor, setLightColor] = useState("#ff9a52");
+  const [lightIntensity, setLightIntensity] = useState(2.8);
+  const [lightRadius, setLightRadius] = useState(5);
+  const [lightFlicker, setLightFlicker] = useState(true);
+  const [lightCastsShadows, setLightCastsShadows] = useState(false);
+  const [lightOrientation, setLightOrientation] =
+    useState<"auto" | "north" | "east" | "south" | "west">("auto");
+  const [waterColor, setWaterColor] = useState("#36bdd8");
+  const [waterOpacity, setWaterOpacity] = useState(0.78);
+  const [waterRoughness, setWaterRoughness] = useState(0.18);
+  const [waterEdgeStyle, setWaterEdgeStyle] =
+    useState<"organic" | "tile">("organic");
+  const [lavaColor, setLavaColor] = useState("#ff642e");
+  const [lavaOpacity, setLavaOpacity] = useState(1);
+  const [lavaRoughness, setLavaRoughness] = useState(0.48);
+  const [lavaEdgeStyle, setLavaEdgeStyle] =
+    useState<"organic" | "tile">("organic");
+  const [eraseMode, setEraseMode] =
+    useState<"everything" | "features" | "lights">("everything");
   const [activeTemplate, setActiveTemplate] = useState("chamber");
   const [roomRotation, setRoomRotation] = useState(0);
   const [roomMode, setRoomMode] = useState<"merge" | "replace">("merge");
@@ -694,6 +854,7 @@ export default function Home() {
   }, []);
 
   const options = project.options;
+  const globalLighting = project.lighting;
   const floors = project.floors;
   const safeFloorIndex = Math.min(floorIndex, floors.length - 1);
   const currentFloor = floors[safeFloorIndex];
@@ -749,6 +910,36 @@ export default function Home() {
       setPaintBiome(first.biome);
       setPaintElevation(first.elevation);
       setConnectedTextures(first.connected);
+      if (first.kind === "water" && first.liquid) {
+        setWaterColor(first.liquid.color);
+        setWaterOpacity(first.liquid.opacity);
+        setWaterRoughness(first.liquid.roughness);
+        setWaterEdgeStyle(first.liquid.edgeStyle);
+      } else if (first.kind === "water") {
+        setWaterColor("#36bdd8");
+        setWaterOpacity(0.78);
+        setWaterRoughness(0.18);
+        setWaterEdgeStyle("organic");
+      } else if (first.kind === "lava" && first.liquid) {
+        setLavaColor(first.liquid.color);
+        setLavaOpacity(first.liquid.opacity);
+        setLavaRoughness(first.liquid.roughness);
+        setLavaEdgeStyle(first.liquid.edgeStyle);
+      } else if (first.kind === "lava") {
+        setLavaColor("#ff642e");
+        setLavaOpacity(1);
+        setLavaRoughness(0.48);
+        setLavaEdgeStyle("organic");
+      }
+      if (first.lightFixture && first.light) {
+        setLightType(first.lightFixture);
+        setLightColor(first.light.color);
+        setLightIntensity(first.light.intensity);
+        setLightRadius(first.light.radius);
+        setLightFlicker(first.light.flicker);
+        setLightCastsShadows(first.light.castsShadows);
+        setLightOrientation(first.light.orientation);
+      }
     },
     [currentFloor],
   );
@@ -801,6 +992,20 @@ export default function Home() {
         }),
         "Update generator settings",
         "generator-options",
+      );
+    },
+    [commitProject],
+  );
+
+  const updateGlobalLighting = useCallback(
+    (patch: Partial<GlobalLightingState>, label = "Update scene lighting") => {
+      commitProject(
+        (current) => ({
+          ...current,
+          lighting: { ...current.lighting, ...patch },
+        }),
+        label,
+        "scene-lighting",
       );
     },
     [commitProject],
@@ -944,7 +1149,7 @@ export default function Home() {
               const carved = paintTiles(
                 next,
                 [tileIndex(x, y, next.width)],
-                { kind: "floor", feature },
+                { kind: "floor", feature, liquid: undefined },
               );
               return {
                 ...carved,
@@ -1037,13 +1242,43 @@ export default function Home() {
         placeConnector(rawIndices[0]);
         return;
       }
-      const indices = rawIndices;
+      const indices =
+        tool === "lighting"
+          ? rawIndices.filter(
+              (index) => currentFloor.tiles[index]?.kind !== "void",
+            )
+          : rawIndices;
+      if (tool === "lighting" && !indices.length) {
+        announce("Place lights on an existing dungeon surface");
+        return;
+      }
       if (tool === "erase") {
-        clearIndices(indices);
+        if (eraseMode === "lights") {
+          commitCurrentFloor(
+            (floor) =>
+              paintTiles(floor, indices, {
+                lightFixture: undefined,
+                light: undefined,
+              }),
+            "Remove lights",
+            "erase-lights",
+          );
+        } else if (eraseMode === "features") {
+          commitProject(
+            (current) =>
+              clearProjectIndices(current, safeFloorIndex, indices, {
+                feature: undefined,
+              }),
+            "Remove features",
+            "erase-features:floor:" + safeFloorIndex,
+          );
+        } else {
+          clearIndices(indices);
+        }
         return;
       }
       if (tool === "elevation" && elevationMode !== "absolute") {
-        const delta = elevationMode === "raise" ? 1 : -1;
+        const delta = elevationMode === "raise" ? elevationStep : -elevationStep;
         commitCurrentFloor(
           (floor) => ({
             ...floor,
@@ -1061,34 +1296,76 @@ export default function Home() {
       let patch: Partial<Tile> | null = null;
       let label = "Edit tiles";
       if (tool === "floor") {
-        patch = { kind: "floor", connected: true };
+        patch = {
+          kind: "floor",
+          biome: paintBiome,
+          elevation: paintElevation,
+          connected: connectedTextures,
+          liquid: undefined,
+        };
         label = "Carve floor";
       } else if (tool === "biome") {
-        patch = { biome: paintBiome };
+        patch = { biome: paintBiome, connected: connectedTextures };
         label = "Paint " + BIOME_BY_ID[paintBiome].label;
       } else if (tool === "water") {
-        patch = { kind: "water", feature: undefined, connected: true };
+        patch = {
+          kind: "water",
+          feature: undefined,
+          lightFixture: undefined,
+          light: undefined,
+          connected: connectedTextures,
+          liquid: {
+            color: waterColor,
+            opacity: waterOpacity,
+            roughness: waterRoughness,
+            edgeStyle: waterEdgeStyle,
+          },
+        };
         label = "Paint water";
       } else if (tool === "lava") {
         patch = {
           kind: "lava",
           biome: "lava",
           feature: undefined,
-          connected: true,
+          lightFixture: undefined,
+          light: undefined,
+          connected: connectedTextures,
+          liquid: {
+            color: lavaColor,
+            opacity: lavaOpacity,
+            roughness: lavaRoughness,
+            edgeStyle: lavaEdgeStyle,
+          },
         };
         label = "Paint lava";
       } else if (tool === "elevation") {
         patch = { elevation: paintElevation };
         label = "Set elevation";
       } else if (tool === "door") {
-        patch = { kind: "floor", feature: "door" };
+        patch = { kind: "floor", feature: "door", liquid: undefined };
         label = "Place door";
       } else if (tool === "feature") {
-        patch = { kind: "floor", feature: featureType };
+        patch = { kind: "floor", feature: featureType, liquid: undefined };
         label =
           "Place " +
           (FEATURES.find((feature) => feature.id === featureType)?.label ||
             "feature");
+      } else if (tool === "lighting") {
+        patch = {
+          lightFixture: lightType,
+          light: {
+            color: lightColor,
+            intensity: lightIntensity,
+            radius: lightRadius,
+            flicker: lightFlicker,
+            castsShadows: lightCastsShadows,
+            orientation: lightOrientation,
+          },
+        };
+        label =
+          "Place " +
+          (LIGHTING_OPTIONS.find((option) => option.id === lightType)?.label ||
+            "light");
       }
       if (!patch) return;
       if (["water", "lava", "door", "feature"].includes(tool)) {
@@ -1108,18 +1385,38 @@ export default function Home() {
     },
     [
       activeRoomTemplate,
+      announce,
       clearIndices,
       commitProject,
       commitCurrentFloor,
+      connectedTextures,
       currentFloor.width,
+      currentFloor.tiles,
       elevationMode,
+      elevationStep,
+      eraseMode,
       featureType,
+      lavaColor,
+      lavaEdgeStyle,
+      lavaOpacity,
+      lavaRoughness,
+      lightCastsShadows,
+      lightColor,
+      lightFlicker,
+      lightIntensity,
+      lightOrientation,
+      lightRadius,
+      lightType,
       paintBiome,
       paintElevation,
       placeConnector,
       placeRoom,
       safeFloorIndex,
       tool,
+      waterColor,
+      waterEdgeStyle,
+      waterOpacity,
+      waterRoughness,
     ],
   );
 
@@ -1157,8 +1454,24 @@ export default function Home() {
       biome: paintBiome,
       elevation: tileKind === "void" ? 0 : paintElevation,
       connected: connectedTextures,
+      liquid:
+        tileKind === "water"
+          ? {
+              color: waterColor,
+              opacity: waterOpacity,
+              roughness: waterRoughness,
+              edgeStyle: waterEdgeStyle,
+            }
+          : tileKind === "lava"
+            ? {
+                color: lavaColor,
+                opacity: lavaOpacity,
+                roughness: lavaRoughness,
+                edgeStyle: lavaEdgeStyle,
+              }
+            : undefined,
       ...(tileKind !== "floor"
-        ? { feature: undefined }
+        ? { feature: undefined, lightFixture: undefined, light: undefined }
         : {}),
       ...(tileKind === "void" ? { roomId: undefined } : {}),
     };
@@ -1203,12 +1516,20 @@ export default function Home() {
     commitProject,
     commitCurrentFloor,
     connectedTextures,
+    lavaColor,
+    lavaEdgeStyle,
+    lavaOpacity,
+    lavaRoughness,
     paintBiome,
     paintElevation,
     scopedSelection,
     selectionScope,
     safeFloorIndex,
     tileKind,
+    waterColor,
+    waterEdgeStyle,
+    waterOpacity,
+    waterRoughness,
   ]);
 
   const generate = useCallback(() => {
@@ -1300,15 +1621,18 @@ export default function Home() {
         const linkedPrevious = paintTiles(basePrevious, [anchorIndex], {
           kind: "floor",
           feature: "stairs-down",
+          liquid: undefined,
         });
         const linkedNew = paintTiles(nextLevel, [anchorIndex], {
           kind: "floor",
           feature: "stairs-up",
+          liquid: undefined,
         });
         const downId = linkedPrevious.id + "-to-" + linkedNew.id;
         const upId = linkedNew.id + "-to-" + linkedPrevious.id;
         return {
           options: nextOptions,
+          lighting: current.lighting,
           floors: [
             ...detached.floors.slice(0, previousIndex),
             {
@@ -1415,10 +1739,23 @@ export default function Home() {
     if (nextTool === "room") {
       setInspectorMode("library");
       setInspectorOpen(true);
-    } else if (nextTool !== "select" && nextTool !== "pan") {
+    } else {
       setInspectorMode("context");
       setInspectorOpen(true);
     }
+  };
+
+  const chooseLightPreset = (fixture: LightFeature) => {
+    const preset = LIGHTING_OPTIONS.find((option) => option.id === fixture);
+    if (!preset) return;
+    setLightType(preset.id);
+    setLightColor(preset.color);
+    setLightIntensity(preset.intensity);
+    setLightRadius(preset.radius);
+    setLightFlicker(preset.flicker);
+    setLightCastsShadows(false);
+    setLightOrientation("auto");
+    changeTool("lighting");
   };
 
   const toggleStyle = (style: string) => {
@@ -1517,7 +1854,11 @@ export default function Home() {
         return;
       }
       commitProject(
-        () => ({ options: parsed.options, floors: parsed.floors }),
+        () => ({
+          options: parsed.options,
+          floors: parsed.floors,
+          lighting: parsed.lighting || DEFAULT_LIGHTING,
+        }),
         "Import project",
       );
       setFloorIndex(0);
@@ -1569,6 +1910,7 @@ export default function Home() {
       d: "door",
       k: "connector",
       p: "feature",
+      i: "lighting",
       x: "erase",
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1886,29 +2228,54 @@ export default function Home() {
 
         <section className="viewport-column">
           <div className="tool-options" aria-label="Active tool options">
-            <div className="subtools">
-              {activeGroupDefinition.tools.map((definition) => {
-                const Icon = definition.icon;
-                return (
-                  <button
-                    key={definition.id}
-                    className={tool === definition.id ? "is-active" : ""}
-                    onClick={() => changeTool(definition.id)}
-                    aria-pressed={tool === definition.id}
-                    data-tip={
-                      definition.label +
-                      " · " +
-                      definition.shortcut +
-                      ". " +
-                      definition.hint
-                    }
-                  >
-                    <Icon size={15} />
-                    <span>{definition.label}</span>
-                    <kbd>{definition.shortcut}</kbd>
-                  </button>
-                );
-              })}
+            <div
+              className="subtools"
+              role="toolbar"
+              aria-label={
+                activeGroup === "lighting"
+                  ? "Light fixture presets"
+                  : activeGroupDefinition.label + " tools"
+              }
+            >
+              {activeGroup === "lighting"
+                ? LIGHTING_OPTIONS.map((preset) => {
+                    const Icon = preset.icon;
+                    return (
+                      <button
+                        key={preset.id}
+                        className={lightType === preset.id ? "is-active" : ""}
+                        onClick={() => chooseLightPreset(preset.id)}
+                        aria-pressed={lightType === preset.id}
+                        title={preset.label + ". " + preset.description}
+                      >
+                        <Icon size={15} />
+                        <span>{preset.label}</span>
+                      </button>
+                    );
+                  })
+                : activeGroupDefinition.tools.map((definition) => {
+                    const Icon = definition.icon;
+                    return (
+                      <button
+                        key={definition.id}
+                        className={tool === definition.id ? "is-active" : ""}
+                        onClick={() => changeTool(definition.id)}
+                        aria-pressed={tool === definition.id}
+                        aria-label={definition.label}
+                        title={
+                          definition.label +
+                          " · " +
+                          definition.shortcut +
+                          ". " +
+                          definition.hint
+                        }
+                      >
+                        <Icon size={15} />
+                        <span>{definition.label}</span>
+                        <kbd>{definition.shortcut}</kbd>
+                      </button>
+                    );
+                  })}
             </div>
 
             <div className="inline-options">
@@ -1927,7 +2294,15 @@ export default function Home() {
                   </select>
                 </label>
               )}
-              {!["select", "pan", "room", "connector"].includes(tool) && (
+              {![
+                "select",
+                "pan",
+                "room",
+                "connector",
+                "feature",
+                "door",
+                "lighting",
+              ].includes(tool) && (
                 <label className="brush-size">
                   <span>Brush</span>
                   <input
@@ -1941,6 +2316,41 @@ export default function Home() {
                   />
                   <output>{brushRadius}</output>
                 </label>
+              )}
+              {(tool === "water" || tool === "lava") && (
+                <button
+                  className="inline-value"
+                  onClick={() => {
+                    if (tool === "water") {
+                      setWaterEdgeStyle((style) =>
+                        style === "organic" ? "tile" : "organic",
+                      );
+                    } else {
+                      setLavaEdgeStyle((style) =>
+                        style === "organic" ? "tile" : "organic",
+                      );
+                    }
+                  }}
+                  aria-label={
+                    "Use " +
+                    (tool === "water"
+                      ? waterEdgeStyle === "organic"
+                        ? "square tile"
+                        : "organic dynamic"
+                      : lavaEdgeStyle === "organic"
+                        ? "square tile"
+                        : "organic dynamic") +
+                    " liquid edges"
+                  }
+                  title="Toggle between organic dynamic edges and square tile edges"
+                >
+                  <Waves size={14} />
+                  {(
+                    tool === "water" ? waterEdgeStyle : lavaEdgeStyle
+                  ) === "organic"
+                    ? "Organic edges"
+                    : "Tile edges"}
+                </button>
               )}
               {tool === "elevation" && (
                 <div className="mini-segmented">
@@ -2004,6 +2414,8 @@ export default function Home() {
                 shape: activeRoomTemplate.shape,
               }}
               cameraCommand={cameraCommand}
+              globalLighting={globalLighting}
+              maxDynamicLights={24}
               onSelectionChange={(next) => {
                 updateSelection(next);
                 if (next.size) {
@@ -2090,9 +2502,7 @@ export default function Home() {
             </div>
 
             <div className="scene-badges">
-              <span><Box size={12} /> WebGL 3D</span>
               <span><BrickWall size={12} /> {wallVisibility === "auto" ? "Smart cutaway" : wallVisibility === "full" ? "All walls" : "Walls hidden"}</span>
-              <span><Sparkles size={12} /> PBR lighting</span>
             </div>
 
             {hovered && (
@@ -2155,7 +2565,7 @@ export default function Home() {
                       ? "ROOM LIBRARY"
                       : inspectorMode === "levels"
                         ? "LEVEL MANAGER"
-                        : selected.size
+                        : tool === "select" && selected.size
                           ? "SELECTION"
                           : "TOOL SETTINGS"}
                 </small>
@@ -2166,9 +2576,7 @@ export default function Home() {
                       ? "Place a room"
                       : inspectorMode === "levels"
                         ? currentFloor.name
-                        : selected.size
-                          ? selected.size + (selected.size === 1 ? " tile" : " tiles")
-                          : activeTool.label}
+                        : activeTool.label}
                 </strong>
               </span>
               <button
@@ -2604,7 +3012,7 @@ export default function Home() {
 
             {inspectorMode === "context" && (
               <div className="inspector-content">
-                {selected.size ? (
+                {tool === "select" && selected.size ? (
                   <>
                     <div className="selection-summary">
                       <span>
@@ -2712,6 +3120,119 @@ export default function Home() {
                           }
                         />
                       </label>
+                      {(tileKind === "water" || tileKind === "lava") && (
+                        <div className="config-section">
+                          <div className="config-section-header">
+                            <span>
+                              <strong>Liquid appearance</strong>
+                              <small>Applied with the selected surface</small>
+                            </span>
+                          </div>
+                          <label className="color-control">
+                            <span>Surface color</span>
+                            <div className="color-row">
+                              <input
+                                className="color-input"
+                                type="color"
+                                value={
+                                  tileKind === "water" ? waterColor : lavaColor
+                                }
+                                onChange={(event) =>
+                                  tileKind === "water"
+                                    ? setWaterColor(event.target.value)
+                                    : setLavaColor(event.target.value)
+                                }
+                              />
+                              <output>
+                                {tileKind === "water" ? waterColor : lavaColor}
+                              </output>
+                            </div>
+                          </label>
+                          <label className="range-control">
+                            <span>
+                              Opacity
+                              <output>
+                                {Math.round(
+                                  (tileKind === "water"
+                                    ? waterOpacity
+                                    : lavaOpacity) * 100,
+                                )}
+                                %
+                              </output>
+                            </span>
+                            <input
+                              type="range"
+                              min="0.1"
+                              max="1"
+                              step="0.05"
+                              value={
+                                tileKind === "water"
+                                  ? waterOpacity
+                                  : lavaOpacity
+                              }
+                              onChange={(event) =>
+                                tileKind === "water"
+                                  ? setWaterOpacity(Number(event.target.value))
+                                  : setLavaOpacity(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <label className="range-control">
+                            <span>
+                              Surface roughness
+                              <output>
+                                {Math.round(
+                                  (tileKind === "water"
+                                    ? waterRoughness
+                                    : lavaRoughness) * 100,
+                                )}
+                                %
+                              </output>
+                            </span>
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.05"
+                              value={
+                                tileKind === "water"
+                                  ? waterRoughness
+                                  : lavaRoughness
+                              }
+                              onChange={(event) =>
+                                tileKind === "water"
+                                  ? setWaterRoughness(Number(event.target.value))
+                                  : setLavaRoughness(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <label className="switch-field">
+                            <span>
+                              <strong>Dynamic organic edges</strong>
+                              <small>
+                                Smooth the outline instead of exposing square tiles
+                              </small>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={
+                                (tileKind === "water"
+                                  ? waterEdgeStyle
+                                  : lavaEdgeStyle) === "organic"
+                              }
+                              onChange={(event) =>
+                                tileKind === "water"
+                                  ? setWaterEdgeStyle(
+                                      event.target.checked ? "organic" : "tile",
+                                    )
+                                  : setLavaEdgeStyle(
+                                      event.target.checked ? "organic" : "tile",
+                                    )
+                              }
+                            />
+                          </label>
+                        </div>
+                      )}
                       <button
                         className="primary-action full"
                         onClick={applySelectionProperties}
@@ -2764,6 +3285,444 @@ export default function Home() {
                       </>
                     )}
                   </>
+                ) : tool === "select" ? (
+                  <>
+                    <div className="empty-inspector">
+                      <MousePointer2 size={30} />
+                      <strong>Select tiles</strong>
+                      <p>
+                        Click a tile or drag across an area. Hold Shift to add
+                        to the current selection.
+                      </p>
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Selection shape</span>
+                        <select
+                          value={selectionMode}
+                          onChange={(event) =>
+                            setSelectionMode(event.target.value as SelectionMode)
+                          }
+                        >
+                          <option value="rectangle">Rectangle</option>
+                          <option value="room">Whole room</option>
+                          <option value="connected">Connected region</option>
+                        </select>
+                      </label>
+                    </div>
+                  </>
+                ) : tool === "pan" ? (
+                  <>
+                    <div className="intro-copy">
+                      Navigate without changing tiles. Middle-drag pans from
+                      every tool, and the mouse wheel controls zoom.
+                    </div>
+                    <div className="config-section">
+                      <div className="config-section-header">
+                        <span>
+                          <strong>Camera</strong>
+                          <small>Projection and framing</small>
+                        </span>
+                      </div>
+                      <div className="mini-segmented full">
+                        <button
+                          className={viewMode === "top" ? "is-active" : ""}
+                          onClick={() => setViewMode("top")}
+                          aria-pressed={viewMode === "top"}
+                        >
+                          Top-down
+                        </button>
+                        <button
+                          className={viewMode === "iso" ? "is-active" : ""}
+                          onClick={() => setViewMode("iso")}
+                          aria-pressed={viewMode === "iso"}
+                        >
+                          Isometric
+                        </button>
+                      </div>
+                      <button
+                        className="secondary-action full"
+                        onClick={() =>
+                          setCameraCommand((command) => ({
+                            id: command.id + 1,
+                            type: "fit",
+                          }))
+                        }
+                      >
+                        <Move3D size={14} /> Fit dungeon to view
+                      </button>
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Walls</span>
+                        <select
+                          value={wallVisibility}
+                          onChange={(event) =>
+                            setWallVisibility(
+                              event.target.value as WallVisibility,
+                            )
+                          }
+                        >
+                          <option value="auto">Smart cutaway</option>
+                          <option value="full">Show all walls</option>
+                          <option value="hidden">Hide all walls</option>
+                        </select>
+                      </label>
+                      <label className="switch-field">
+                        <span>
+                          <strong>Editor grid</strong>
+                          <small>Show tile boundaries while editing</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={showGrid}
+                          onChange={(event) => setShowGrid(event.target.checked)}
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : tool === "floor" || tool === "biome" ? (
+                  <>
+                    <div className="intro-copy">
+                      {tool === "floor"
+                        ? "Carve walkable tiles using the active biome and height."
+                        : "Repaint the material of existing dungeon surfaces."}
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Biome material</span>
+                        <select
+                          value={paintBiome}
+                          onChange={(event) =>
+                            setPaintBiome(event.target.value as BiomeId)
+                          }
+                        >
+                          {BIOMES.map((biome) => (
+                            <option key={biome.id} value={biome.id}>
+                              {biome.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Brush size <output>{brushRadius}</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="6"
+                          value={brushRadius}
+                          onChange={(event) =>
+                            setBrushRadius(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      {tool === "floor" && (
+                        <label className="range-control">
+                          <span>
+                            Elevation
+                            <output>
+                              {paintElevation > 0 ? "+" : ""}
+                              {paintElevation * 5} ft
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min="-3"
+                            max="6"
+                            value={paintElevation}
+                            onChange={(event) =>
+                              setPaintElevation(Number(event.target.value))
+                            }
+                          />
+                        </label>
+                      )}
+                      <label className="switch-field">
+                        <span>
+                          <strong>Connected materials</strong>
+                          <small>Blend compatible neighboring surfaces</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={connectedTextures}
+                          onChange={(event) =>
+                            setConnectedTextures(event.target.checked)
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : tool === "water" || tool === "lava" ? (
+                  <>
+                    <div className="intro-copy">
+                      Configure the {tool} surface, then paint directly across
+                      the dungeon grid.
+                    </div>
+                    <div className="form-stack">
+                      <label className="color-control">
+                        <span>Surface color</span>
+                        <div className="color-row">
+                          <input
+                            className="color-input"
+                            type="color"
+                            value={tool === "water" ? waterColor : lavaColor}
+                            onChange={(event) =>
+                              tool === "water"
+                                ? setWaterColor(event.target.value)
+                                : setLavaColor(event.target.value)
+                            }
+                          />
+                          <output>
+                            {tool === "water" ? waterColor : lavaColor}
+                          </output>
+                        </div>
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Brush size <output>{brushRadius}</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="6"
+                          value={brushRadius}
+                          onChange={(event) =>
+                            setBrushRadius(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Opacity
+                          <output>
+                            {Math.round(
+                              (tool === "water" ? waterOpacity : lavaOpacity) *
+                                100,
+                            )}
+                            %
+                          </output>
+                        </span>
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={
+                            tool === "water" ? waterOpacity : lavaOpacity
+                          }
+                          onChange={(event) =>
+                            tool === "water"
+                              ? setWaterOpacity(Number(event.target.value))
+                              : setLavaOpacity(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Surface roughness
+                          <output>
+                            {Math.round(
+                              (tool === "water"
+                                ? waterRoughness
+                                : lavaRoughness) * 100,
+                            )}
+                            %
+                          </output>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.05"
+                          value={
+                            tool === "water" ? waterRoughness : lavaRoughness
+                          }
+                          onChange={(event) =>
+                            tool === "water"
+                              ? setWaterRoughness(Number(event.target.value))
+                              : setLavaRoughness(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      <label className="switch-field">
+                        <span>
+                          <strong>Dynamic organic edges</strong>
+                          <small>
+                            Create irregular pools with a smooth connected edge
+                          </small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={
+                            (tool === "water"
+                              ? waterEdgeStyle
+                              : lavaEdgeStyle) === "organic"
+                          }
+                          onChange={(event) =>
+                            tool === "water"
+                              ? setWaterEdgeStyle(
+                                  event.target.checked ? "organic" : "tile",
+                                )
+                              : setLavaEdgeStyle(
+                                  event.target.checked ? "organic" : "tile",
+                                )
+                          }
+                        />
+                      </label>
+                      <label className="switch-field">
+                        <span>
+                          <strong>Connected surface</strong>
+                          <small>Join neighboring liquid tiles seamlessly</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={connectedTextures}
+                          onChange={(event) =>
+                            setConnectedTextures(event.target.checked)
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
+                ) : tool === "elevation" ? (
+                  <>
+                    <div className="intro-copy">
+                      Sculpt height inside a single floor. Each elevation step
+                      represents five feet.
+                    </div>
+                    <div className="mini-segmented full">
+                      {(["raise", "lower", "absolute"] as ElevationMode[]).map(
+                        (mode) => (
+                          <button
+                            key={mode}
+                            className={elevationMode === mode ? "is-active" : ""}
+                            onClick={() => setElevationMode(mode)}
+                            aria-pressed={elevationMode === mode}
+                          >
+                            {mode}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <div className="form-stack">
+                      <label className="range-control">
+                        <span>
+                          Brush size <output>{brushRadius}</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="6"
+                          value={brushRadius}
+                          onChange={(event) =>
+                            setBrushRadius(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                      {elevationMode === "absolute" ? (
+                        <label className="range-control">
+                          <span>
+                            Target height
+                            <output>
+                              {paintElevation > 0 ? "+" : ""}
+                              {paintElevation * 5} ft
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min="-3"
+                            max="6"
+                            value={paintElevation}
+                            onChange={(event) =>
+                              setPaintElevation(Number(event.target.value))
+                            }
+                          />
+                        </label>
+                      ) : (
+                        <label className="range-control">
+                          <span>
+                            Step per stroke
+                            <output>{elevationStep * 5} ft</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="1"
+                            max="3"
+                            value={elevationStep}
+                            onChange={(event) =>
+                              setElevationStep(Number(event.target.value))
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </>
+                ) : tool === "door" ? (
+                  <>
+                    <div className="empty-inspector">
+                      <DoorOpen size={30} />
+                      <strong>Place door</strong>
+                      <p>
+                        Click a walkable tile to add a clearly modeled doorway.
+                        Existing room geometry and independent lighting are kept.
+                      </p>
+                    </div>
+                    <div className="compact-control-group">
+                      <span>
+                        <strong>Placement</strong>
+                        <small>One door per click</small>
+                      </span>
+                      <span className="control-value">Single tile</span>
+                    </div>
+                  </>
+                ) : tool === "connector" ? (
+                  <>
+                    <div className="intro-copy">
+                      Place a paired entrance or exit at the same coordinates on
+                      two dungeon levels.
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Connector type</span>
+                        <select
+                          value={connectorKind}
+                          onChange={(event) =>
+                            setConnectorKind(event.target.value as ConnectorKind)
+                          }
+                        >
+                          {CONNECTOR_OPTIONS.map((option) => (
+                            <option key={option.id} value={option.id}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Destination level</span>
+                        <select
+                          value={effectiveConnectorTarget}
+                          disabled={floors.length < 2}
+                          onChange={(event) =>
+                            setConnectorTarget(Number(event.target.value))
+                          }
+                        >
+                          {floors.length < 2 && (
+                            <option value={-1}>Create a linked level first</option>
+                          )}
+                          {floors.map((floor, index) => (
+                            <option
+                              key={floor.id}
+                              value={index}
+                              disabled={index === safeFloorIndex}
+                            >
+                              {index === 0 ? "B1" : "B" + (index + 1)} · {floor.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </>
                 ) : tool === "feature" ? (
                   <>
                     <div className="intro-copy">
@@ -2792,6 +3751,289 @@ export default function Home() {
                       })}
                     </div>
                   </>
+                ) : tool === "lighting" ? (
+                  <>
+                    <div className="intro-copy">
+                      Place an independent light without replacing doors, props,
+                      or other room features.
+                    </div>
+                    <div
+                      className="lighting-preset-grid"
+                      role="radiogroup"
+                      aria-label="Light fixture preset"
+                    >
+                      {LIGHTING_OPTIONS.map((preset) => {
+                        const Icon = preset.icon;
+                        return (
+                          <button
+                            key={preset.id}
+                            className={
+                              "preset-option" +
+                              (lightType === preset.id ? " is-active" : "")
+                            }
+                            onClick={() => chooseLightPreset(preset.id)}
+                            aria-checked={lightType === preset.id}
+                            role="radio"
+                          >
+                            <Icon size={18} />
+                            <span>
+                              <strong>{preset.label}</strong>
+                              <small>{preset.description}</small>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="config-section">
+                      <div className="config-section-header">
+                        <span>
+                          <strong>Fixture light</strong>
+                          <small>Settings for the next placed light</small>
+                        </span>
+                      </div>
+                      <div className="form-stack">
+                        <label className="color-control">
+                          <span>Light color</span>
+                          <div className="color-row">
+                            <input
+                              className="color-input"
+                              type="color"
+                              value={lightColor}
+                              onChange={(event) =>
+                                setLightColor(event.target.value)
+                              }
+                            />
+                            <output>{lightColor}</output>
+                          </div>
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Brightness <output>{lightIntensity.toFixed(1)}</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0.5"
+                            max="6"
+                            step="0.1"
+                            value={lightIntensity}
+                            onChange={(event) =>
+                              setLightIntensity(Number(event.target.value))
+                            }
+                          />
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Range <output>{lightRadius} tiles</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="2"
+                            max="12"
+                            value={lightRadius}
+                            onChange={(event) =>
+                              setLightRadius(Number(event.target.value))
+                            }
+                          />
+                        </label>
+                        <label>
+                          <span>Orientation</span>
+                          <select
+                            value={lightOrientation}
+                            onChange={(event) =>
+                              setLightOrientation(
+                                event.target.value as typeof lightOrientation,
+                              )
+                            }
+                          >
+                            <option value="auto">Auto</option>
+                            <option value="north">North</option>
+                            <option value="east">East</option>
+                            <option value="south">South</option>
+                            <option value="west">West</option>
+                          </select>
+                        </label>
+                        <label className="switch-field">
+                          <span>
+                            <strong>Flame flicker</strong>
+                            <small>Animate subtle brightness variation</small>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={lightFlicker}
+                            onChange={(event) =>
+                              setLightFlicker(event.target.checked)
+                            }
+                          />
+                        </label>
+                        <label className="switch-field">
+                          <span>
+                            <strong>Cast shadows</strong>
+                            <small>Higher fidelity with a small GPU cost</small>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={lightCastsShadows}
+                            onChange={(event) =>
+                              setLightCastsShadows(event.target.checked)
+                            }
+                          />
+                        </label>
+                      </div>
+                    </div>
+                    <div className="config-section">
+                      <div className="config-section-header">
+                        <span>
+                          <strong>Global lighting</strong>
+                          <small>Keep the entire dungeon readable</small>
+                        </span>
+                        <Sun size={16} />
+                      </div>
+                      <div className="form-stack">
+                        <label className="range-control">
+                          <span>
+                            Ambient fill
+                            <output>{globalLighting.ambientIntensity.toFixed(1)}</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0.4"
+                            max="3"
+                            step="0.1"
+                            value={globalLighting.ambientIntensity}
+                            onChange={(event) =>
+                              updateGlobalLighting({
+                                ambientIntensity: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Sky fill
+                            <output>{globalLighting.hemisphereIntensity.toFixed(1)}</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0.4"
+                            max="4"
+                            step="0.1"
+                            value={globalLighting.hemisphereIntensity}
+                            onChange={(event) =>
+                              updateGlobalLighting({
+                                hemisphereIntensity: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Key light
+                            <output>{globalLighting.keyIntensity.toFixed(1)}</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0.4"
+                            max="5"
+                            step="0.1"
+                            value={globalLighting.keyIntensity}
+                            onChange={(event) =>
+                              updateGlobalLighting({
+                                keyIntensity: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Exposure <output>{globalLighting.exposure.toFixed(2)}</output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0.7"
+                            max="2"
+                            step="0.05"
+                            value={globalLighting.exposure}
+                            onChange={(event) =>
+                              updateGlobalLighting({
+                                exposure: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <div className="compact-control-group color-group">
+                          {(
+                            [
+                              ["Sky", "skyColor"],
+                              ["Ground", "groundColor"],
+                              ["Key", "keyColor"],
+                            ] as const
+                          ).map(([label, field]) => (
+                            <label key={field} className="color-chip">
+                              <span>{label}</span>
+                              <input
+                                type="color"
+                                value={globalLighting[field]}
+                                onChange={(event) =>
+                                  updateGlobalLighting({
+                                    [field]: event.target.value,
+                                  })
+                                }
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <button
+                          className="secondary-action full"
+                          onClick={() =>
+                            updateGlobalLighting(
+                              DEFAULT_LIGHTING,
+                              "Reset global lighting",
+                            )
+                          }
+                        >
+                          <Sun size={14} /> Reset balanced lighting
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : tool === "erase" ? (
+                  <>
+                    <div className="intro-copy">
+                      Choose exactly what the brush removes. Linked connectors
+                      remain consistent across floors.
+                    </div>
+                    <div className="form-stack">
+                      <label>
+                        <span>Erase target</span>
+                        <select
+                          value={eraseMode}
+                          onChange={(event) =>
+                            setEraseMode(
+                              event.target.value as typeof eraseMode,
+                            )
+                          }
+                        >
+                          <option value="everything">Everything</option>
+                          <option value="features">Features and connectors</option>
+                          <option value="lights">Lights only</option>
+                        </select>
+                      </label>
+                      <label className="range-control">
+                        <span>
+                          Brush size <output>{brushRadius}</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="1"
+                          max="6"
+                          value={brushRadius}
+                          onChange={(event) =>
+                            setBrushRadius(Number(event.target.value))
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
                 ) : (
                   <>
                     <div className="empty-inspector">
@@ -2802,63 +4044,6 @@ export default function Home() {
                       <strong>{activeTool.label}</strong>
                       <p>{activeTool.hint}</p>
                     </div>
-                    {tool === "biome" && (
-                      <label className="compact-field">
-                        <span>Paint biome</span>
-                        <select
-                          value={paintBiome}
-                          onChange={(event) =>
-                            setPaintBiome(event.target.value as BiomeId)
-                          }
-                        >
-                          {BIOMES.map((biome) => (
-                            <option key={biome.id} value={biome.id}>
-                              {biome.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                    {tool === "connector" && (
-                      <div className="form-stack">
-                        <label>
-                          <span>Connector type</span>
-                          <select
-                            value={connectorKind}
-                            onChange={(event) =>
-                              setConnectorKind(
-                                event.target.value as ConnectorKind,
-                              )
-                            }
-                          >
-                            {CONNECTOR_OPTIONS.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label>
-                          <span>Destination</span>
-                          <select
-                            value={effectiveConnectorTarget}
-                            onChange={(event) =>
-                              setConnectorTarget(Number(event.target.value))
-                            }
-                          >
-                            {floors.map((floor, index) => (
-                              <option
-                                key={floor.id}
-                                value={index}
-                                disabled={index === safeFloorIndex}
-                              >
-                                {floor.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                    )}
                   </>
                 )}
               </div>
@@ -2897,6 +4082,7 @@ export default function Home() {
           <button
             role="menuitem"
             onClick={() => {
+              changeTool("select");
               setInspectorMode("context");
               setInspectorOpen(true);
               setContextMenu(null);
@@ -2913,7 +4099,19 @@ export default function Home() {
                     current,
                     safeFloorIndex,
                     selectedIndices,
-                    { kind: "water", feature: undefined, connected: true },
+                    {
+                      kind: "water",
+                      feature: undefined,
+                      lightFixture: undefined,
+                      light: undefined,
+                      connected: true,
+                      liquid: {
+                        color: waterColor,
+                        opacity: waterOpacity,
+                        roughness: waterRoughness,
+                        edgeStyle: waterEdgeStyle,
+                      },
+                    },
                   ),
                 "Paint water",
               );
@@ -2925,7 +4123,7 @@ export default function Home() {
           <button
             role="menuitem"
             onClick={() => {
-              setTool("elevation");
+              changeTool("elevation");
               commitCurrentFloor(
                 (floor) =>
                   paintTiles(floor, selectedIndices, {

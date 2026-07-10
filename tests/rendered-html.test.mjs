@@ -34,7 +34,9 @@ test("server-renders the DELVE 3D editor shell", async () => {
   assert.match(html, /aria-label="Top-down camera"/);
   assert.match(html, /aria-label="Isometric camera"/);
   assert.match(html, /Smart walls/);
-  assert.match(html, /WebGL 3D/);
+  assert.doesNotMatch(html, /WebGL 3D/);
+  assert.doesNotMatch(html, /PBR lighting/i);
+  assert.match(html, />Lighting</);
   assert.match(html, /Middle drag pans/);
   assert.match(html, /property="og:image" content="\/og\.png"/);
 });
@@ -55,6 +57,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /preserveDrawingBuffer:\s*true/);
   assert.match(viewport, /event\.button === 1/);
   assert.match(viewport, /function updateWalls/);
+  assert.match(viewport, /function applyGlobalLighting/);
+  assert.match(viewport, /lightFixture/);
+  assert.match(viewport, /edgeStyle === "organic"/);
   assert.match(viewport, /luminous-pbr-floor-atlas\.png/);
   assert.match(viewport, /luminous-pbr-wall-atlas\.png/);
   assert.match(page, /schemaVersion:\s*2/);
@@ -63,4 +68,7 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /3D level OBJ/);
   assert.match(page, /"selection", "room", "level", "dungeon"/);
   assert.match(page, /Create linked level/);
+  assert.match(page, /Dynamic organic edges/);
+  assert.match(page, /Reset balanced lighting/);
+  assert.match(page, /Wall sconce/);
 });

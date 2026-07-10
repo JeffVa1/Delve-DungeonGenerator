@@ -17,6 +17,32 @@ export type ConnectorKind =
   | "portal"
   | "arch";
 
+export type LightFeature =
+  | "torch"
+  | "campfire"
+  | "wall-sconce"
+  | "lantern"
+  | "candelabra"
+  | "magic-orb"
+  | "crystal-lamp"
+  | "brazier";
+
+export interface TileLightConfig {
+  color: string;
+  intensity: number;
+  radius: number;
+  flicker: boolean;
+  castsShadows: boolean;
+  orientation: "auto" | "north" | "east" | "south" | "west";
+}
+
+export interface TileLiquidConfig {
+  color: string;
+  opacity: number;
+  roughness: number;
+  edgeStyle: "organic" | "tile";
+}
+
 export interface Tile {
   kind: TileKind;
   biome: BiomeId;
@@ -33,6 +59,9 @@ export interface Tile {
     | "pillar"
     | "bridge"
     | "trap";
+  lightFixture?: LightFeature;
+  light?: TileLightConfig;
+  liquid?: TileLiquidConfig;
   connected: boolean;
 }
 
@@ -548,6 +577,20 @@ function addLiquidPools(
     const seed = eligible[randomInt(random, 0, eligible.length - 1)];
     if (seed === undefined || tiles[seed].kind !== "floor" || tiles[seed].feature) continue;
     const liquid: TileKind = tiles[seed].biome === "lava" ? "lava" : "water";
+    const liquidAppearance: TileLiquidConfig =
+      liquid === "lava"
+        ? {
+            color: "#ff642e",
+            opacity: 1,
+            roughness: 0.48,
+            edgeStyle: "organic",
+          }
+        : {
+            color: "#36bdd8",
+            opacity: 0.78,
+            roughness: 0.18,
+            edgeStyle: "organic",
+          };
     const poolSize = Math.min(target - filled, randomInt(random, 3, 10));
     const frontier = [seed];
     const seen = new Set<number>();
@@ -559,7 +602,12 @@ function addLiquidPools(
       seen.add(index);
       const tile = tiles[index];
       if (tile.kind !== "floor" || tile.feature) continue;
-      tiles[index] = { ...tile, kind: liquid, connected: true };
+      tiles[index] = {
+        ...tile,
+        kind: liquid,
+        connected: true,
+        liquid: liquidAppearance,
+      };
       filled += 1;
       poolFilled += 1;
       const x = index % width;
