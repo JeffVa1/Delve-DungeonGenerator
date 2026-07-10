@@ -17,7 +17,7 @@ import type {
   Tile,
 } from "@/lib/dungeon";
 
-export type DungeonViewMode = "top" | "iso";
+export type DungeonViewMode = "top" | "iso" | "orbit";
 export type WallVisibility = "auto" | "full" | "hidden";
 export type ViewportTool =
   | "select"
@@ -42,6 +42,7 @@ export interface GlobalLightingOptions {
   skyColor?: string;
   groundColor?: string;
   keyColor?: string;
+  fogDensity?: number;
 }
 
 interface TileLightAppearance {
@@ -90,7 +91,7 @@ export interface DungeonViewport3DProps {
   onCanvasReady: (canvas: HTMLCanvasElement | null) => void;
   cameraCommand?: {
     id: number;
-    type: "zoom-in" | "zoom-out" | "fit";
+    type: "zoom-in" | "zoom-out" | "fit" | "reset-orbit";
   };
   roomPreview?: {
     width: number;
@@ -100,6 +101,7 @@ export interface DungeonViewport3DProps {
   selectionMode?: "rectangle" | "room" | "connected";
   globalLighting?: GlobalLightingOptions;
   maxDynamicLights?: number;
+  lightingPlacementEnabled?: boolean;
 }
 
 const FLOOR_ATLAS_URL = "/assets/luminous-pbr-floor-atlas.png";
@@ -112,14 +114,18 @@ const MAX_FEATURE_LIGHTS = 24;
 const POINT_LIGHT_SCALE = 26;
 
 const DEFAULT_GLOBAL_LIGHTING = {
-  ambientIntensity: 1.35,
-  hemisphereIntensity: 2.55,
-  keyIntensity: 3.45,
-  exposure: 1.38,
-  skyColor: "#bfefff",
-  groundColor: "#344653",
-  keyColor: "#e8fbff",
+  ambientIntensity: 2.35,
+  hemisphereIntensity: 4.4,
+  keyIntensity: 5.8,
+  exposure: 1.72,
+  skyColor: "#e4f8ff",
+  groundColor: "#60727e",
+  keyColor: "#ffffff",
+  fogDensity: 0.0015,
 } as const;
+
+const DEFAULT_ORBIT_YAW = Math.PI / 4;
+const DEFAULT_ORBIT_PITCH = 0.72;
 
 const FLOOR_ATLAS_CELL: Record<BiomeId, number> = {
   stone: 0,
@@ -142,6 +148,9 @@ const BIOME_TINT: Record<BiomeId, string> = {
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
+const ORIGIN = new THREE.Vector3(0, 0, 0);
+const CAMERA_LOOK_MATRIX = new THREE.Matrix4();
+const ORBIT_QUATERNION = new THREE.Quaternion();
 const TOP_OFFSET = new THREE.Vector3(0, CAMERA_DISTANCE, 0);
 const ISO_OFFSET = new THREE.Vector3(1, 0.92, 1)
   .normalize()
@@ -200,6 +209,7 @@ interface SceneState {
   wallAtlas: THREE.Texture;
   worldRoot: THREE.Group | null;
   selectionRoot: THREE.Group | null;
+  paintPreviewRoot: THREE.Group | null;
   previewRoot: THREE.Group | null;
   hoverRoot: THREE.Group;
   pickMesh: THREE.InstancedMesh | null;
@@ -213,6 +223,9 @@ interface SceneState {
   keyLight: THREE.DirectionalLight;
   fillLight: THREE.DirectionalLight;
   cameraTarget: THREE.Vector3;
+  cameraMode: DungeonViewMode;
+  orbitYaw: number;
+  orbitPitch: number;
   viewBlend: number;
   desiredViewBlend: number;
   viewHeight: number;
@@ -235,6 +248,15 @@ interface PanDrag {
   camera: THREE.OrthographicCamera;
 }
 
+interface OrbitDrag {
+  mode: "orbit";
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startYaw: number;
+  startPitch: number;
+}
+
 interface EditDrag {
   mode: "paint" | "select" | "select-fixed";
   pointerId: number;
@@ -244,7 +266,7 @@ interface EditDrag {
   painted: Set<number>;
 }
 
-type ActiveDrag = PanDrag | EditDrag;
+type ActiveDrag = PanDrag | OrbitDrag | EditDrag;
 
 interface FeatureBuildContext {
   materials: ReturnType<typeof createFeatureMaterials>;
@@ -337,10 +359,13 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x071117);
-    scene.fog = new THREE.FogExp2(0x071117, 0.014);
+    scene.fog = new THREE.FogExp2(
+      0x071117,
+      DEFAULT_GLOBAL_LIGHTING.fogDensity,
+    );
 
     const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 220);
-    const initialBlend = propsRef.current.viewMode === "iso" ? 1 : 0;
+    const initialBlend = propsRef.current.viewMode === "top" ? 0 : 1;
     camera.position.copy(
       initialBlend === 1 ? ISO_OFFSET : TOP_OFFSET,
     );
@@ -355,7 +380,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     );
     scene.add(hemisphere);
     const ambient = new THREE.AmbientLight(
-      0x96aab8,
+      0xe2edf2,
       DEFAULT_GLOBAL_LIGHTING.ambientIntensity,
     );
     scene.add(ambient);
@@ -377,7 +402,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     shadowCamera.far = 90;
     scene.add(keyLight);
     scene.add(keyLight.target);
-    const fillLight = new THREE.DirectionalLight(0x8fa9c8, 1.1);
+    const fillLight = new THREE.DirectionalLight(0xc3ddf0, 2.2);
     fillLight.position.set(18, 18, -16);
     scene.add(fillLight);
     scene.add(fillLight.target);
@@ -433,6 +458,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       wallAtlas,
       worldRoot: null,
       selectionRoot: null,
+      paintPreviewRoot: null,
       previewRoot: null,
       hoverRoot,
       pickMesh: null,
@@ -446,6 +472,9 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       keyLight,
       fillLight,
       cameraTarget: new THREE.Vector3(0, 0, 0),
+      cameraMode: propsRef.current.viewMode,
+      orbitYaw: DEFAULT_ORBIT_YAW,
+      orbitPitch: DEFAULT_ORBIT_PITCH,
       viewBlend: initialBlend,
       desiredViewBlend: initialBlend,
       viewHeight: 30,
@@ -495,6 +524,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       canvas.removeEventListener("auxclick", preventMiddleDefault);
       if (state.worldRoot) disposeObjectTree(state.worldRoot);
       if (state.selectionRoot) disposeObjectTree(state.selectionRoot);
+      if (state.paintPreviewRoot) disposeObjectTree(state.paintPreviewRoot);
       if (state.previewRoot) disposeObjectTree(state.previewRoot);
       disposeObjectTree(state.hoverRoot);
       state.floorAtlas.dispose();
@@ -537,7 +567,8 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   useEffect(() => {
     const state = stateRef.current;
     if (!state) return;
-    state.desiredViewBlend = props.viewMode === "iso" ? 1 : 0;
+    state.cameraMode = props.viewMode;
+    state.desiredViewBlend = props.viewMode === "top" ? 0 : 1;
   }, [props.viewMode]);
 
   useEffect(() => {
@@ -577,6 +608,9 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       state.fitHeight = computeFitHeight(state, props.floor);
       state.viewHeight = state.fitHeight;
       state.cameraTarget.set(0, 0, 0);
+    } else if (command.type === "reset-orbit") {
+      state.orbitYaw = DEFAULT_ORBIT_YAW;
+      state.orbitPitch = DEFAULT_ORBIT_PITCH;
     } else {
       state.viewHeight = clamp(
         state.viewHeight * (command.type === "zoom-in" ? 0.8 : 1.25),
@@ -589,14 +623,30 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
 
   const beginPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     const middlePan = event.button === 1;
-    const leftPan = event.button === 0 && props.tool === "pan";
-    if (!middlePan && !leftPan && event.button !== 0) return;
+    const leftOrbit =
+      event.button === 0 &&
+      props.viewMode === "orbit" &&
+      (props.tool === "pan" || event.altKey);
+    const leftPan =
+      event.button === 0 && props.tool === "pan" && props.viewMode !== "orbit";
+    if (!middlePan && !leftPan && !leftOrbit && event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
 
     const state = stateRef.current;
     if (!state) return;
+    if (leftOrbit) {
+      dragRef.current = {
+        mode: "orbit",
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startYaw: state.orbitYaw,
+        startPitch: state.orbitPitch,
+      };
+      return;
+    }
     if (middlePan || leftPan) {
       const panCamera = state.camera.clone();
       panCamera.updateMatrixWorld(true);
@@ -614,6 +664,9 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
         startGround,
         camera: panCamera,
       };
+      return;
+    }
+    if (props.tool === "lighting" && props.lightingPlacementEnabled === false) {
       return;
     }
 
@@ -662,7 +715,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       painted: new Set<number>(),
     };
     dragRef.current = drag;
-    paintStroke(
+    queuePaintStroke(
       props.floor,
       hit,
       hit,
@@ -675,6 +728,16 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     const state = stateRef.current;
     if (!state) return;
     const drag = dragRef.current;
+    if (drag?.mode === "orbit") {
+      event.preventDefault();
+      state.orbitYaw = drag.startYaw - (event.clientX - drag.startX) * 0.008;
+      state.orbitPitch = clamp(
+        drag.startPitch + (event.clientY - drag.startY) * 0.006,
+        0.28,
+        1.28,
+      );
+      return;
+    }
     if (drag?.mode === "pan") {
       event.preventDefault();
       const ground = clientToGround(
@@ -698,13 +761,15 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     if (!drag || drag.mode === "select-fixed" || !hit) return;
     if (hit.index === drag.lastHit.index) return;
     if (drag.mode === "paint") {
-      paintStroke(
-        props.floor,
-        drag.lastHit,
-        hit,
-        brushSizeForTool(props.tool, props.brushRadius),
-        drag.painted,
-      );
+      if (supportsPaintStroke(props.tool)) {
+        queuePaintStroke(
+          props.floor,
+          drag.lastHit,
+          hit,
+          brushSizeForTool(props.tool, props.brushRadius),
+          drag.painted,
+        );
+      }
       drag.lastHit = hit;
       return;
     }
@@ -724,7 +789,20 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   };
 
   const endPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+    const drag = dragRef.current;
+    if (drag?.pointerId === event.pointerId) {
+      if (drag.mode === "paint") {
+        const cancelled = event.type === "pointercancel";
+        if (!cancelled && drag.painted.size) {
+          propsRef.current.onPaint([...drag.painted]);
+        }
+        const state = stateRef.current;
+        if (state) {
+          clearPaintPreviewRoot(state);
+        }
+      }
+      dragRef.current = null;
+    }
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -821,7 +899,13 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
             base,
           ),
         );
-      } else if (props.tool !== "pan") {
+      } else if (
+        props.tool !== "pan" &&
+        !(
+          props.tool === "lighting" &&
+          props.lightingPlacementEnabled === false
+        )
+      ) {
         props.onPaint(
           brushIndices(
             props.floor,
@@ -878,7 +962,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       className={`dungeon-canvas dungeon-viewport-3d tool-${props.tool}`}
       role="application"
       tabIndex={0}
-      aria-label={`${props.floor.name} 3D dungeon editor. Arrow keys navigate, Enter applies the current tool, middle-mouse drag pans, and the wheel zooms.`}
+      aria-label={`${props.floor.name} 3D dungeon editor. Arrow keys navigate, Enter applies the current tool, middle-mouse drag pans, Alt-drag or the Pan tool rotates in Orbit view, and the wheel zooms.`}
       style={{ display: "block", width: "100%", height: "100%", touchAction: "none" }}
       onPointerDown={beginPointer}
       onPointerMove={movePointer}
@@ -898,7 +982,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     />
   );
 
-  function paintStroke(
+  function queuePaintStroke(
     floor: DungeonFloor,
     from: TileHit,
     to: TileHit,
@@ -913,7 +997,8 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     }
     if (additions.size === 0) return;
     for (const index of additions) painted.add(index);
-    propsRef.current.onPaint([...additions]);
+    const state = stateRef.current;
+    if (state) syncPaintPreviewRoot(state, floor, painted);
   }
 }
 
@@ -977,6 +1062,12 @@ function buildDungeonWorld(
   const floorGeometry = new THREE.BoxGeometry(0.94, TILE_DEPTH, 0.94);
   const liquidGeometry = new THREE.BoxGeometry(0.94, 0.08, 0.94);
   const organicLiquidGeometry = createOrganicLiquidGeometry();
+  const organicJunctionGeometry = new THREE.CylinderGeometry(
+    0.24,
+    0.24,
+    0.08,
+    18,
+  );
   const floorGroups = new Map<
     string,
     {
@@ -1079,6 +1170,19 @@ function buildDungeonWorld(
     mesh.castShadow = entry.kind === "floor";
     mesh.receiveShadow = true;
     root.add(mesh);
+    if (
+      (entry.kind === "water" || entry.kind === "lava") &&
+      entry.liquid?.edgeStyle === "organic"
+    ) {
+      const junctions = createOrganicLiquidJunctionMesh(
+        floor,
+        entry.indices,
+        entry.kind,
+        material,
+        organicJunctionGeometry,
+      );
+      if (junctions) root.add(junctions);
+    }
   }
 
   const pickGeometry = new THREE.BoxGeometry(0.98, 0.025, 0.98);
@@ -1187,6 +1291,9 @@ function buildDungeonWorld(
       tileWorldZ(y, floor.height),
     );
     feature.rotation.y = ((index * 13) % 4) * (Math.PI / 2);
+    if (tile.feature === "door" && tile.door) {
+      applyDoorAppearance(feature, tile.door, index);
+    }
     root.add(feature);
     const glow = feature.userData.glow as FeatureGlow | undefined;
     const tileLight = (tile as RenderTile).light;
@@ -1264,12 +1371,28 @@ function buildWalls(
 ) {
   const wallXGeometry = new THREE.BoxGeometry(0.13, 1, 0.98);
   const wallZGeometry = new THREE.BoxGeometry(0.98, 1, 0.13);
-  const materials = new Map<BiomeId, THREE.MeshStandardMaterial>();
-  const materialFor = (biome: BiomeId) => {
-    const current = materials.get(biome);
+  const exteriorMaterials = new Map<BiomeId, THREE.MeshStandardMaterial>();
+  const stepMaterials = new Map<string, THREE.Material>();
+  const exteriorMaterialFor = (biome: BiomeId) => {
+    const current = exteriorMaterials.get(biome);
     if (current) return current;
     const material = createWallMaterial(state.wallAtlas, biome, styles);
-    materials.set(biome, material);
+    exteriorMaterials.set(biome, material);
+    ownedMaterials.push(material);
+    return material;
+  };
+  const stepMaterialFor = (tile: Tile) => {
+    const key = [
+      tile.kind,
+      tile.biome,
+      tile.liquid?.color ?? "default",
+      tile.liquid?.opacity ?? "default",
+      tile.liquid?.roughness ?? "default",
+    ].join(":");
+    const current = stepMaterials.get(key);
+    if (current) return current;
+    const material = createElevationWallMaterial(state.wallAtlas, tile, styles);
+    stepMaterials.set(key, material);
     ownedMaterials.push(material);
     return material;
   };
@@ -1281,11 +1404,11 @@ function buildWalls(
     normalZ: number,
     bottom: number,
     height: number,
-    biome: BiomeId,
+    material: THREE.Material,
   ) => {
     const mesh = new THREE.Mesh(
       axis === "x" ? wallXGeometry : wallZGeometry,
-      materialFor(biome),
+      material,
     );
     mesh.position.set(x, bottom + height / 2, z);
     mesh.scale.y = height;
@@ -1331,7 +1454,7 @@ function buildWalls(
         neighbor.nz,
         top,
         WALL_HEIGHT,
-        tile.biome,
+        exteriorMaterialFor(tile.biome),
       );
     }
 
@@ -1344,6 +1467,7 @@ function buildWalls(
       if (neighbor.kind === "void" || neighbor.elevation === tile.elevation) continue;
       const neighborTop = neighbor.elevation * ELEVATION_STEP;
       const currentHigher = top > neighborTop;
+      const higherTile = currentHigher ? tile : neighbor;
       const bottom = Math.min(top, neighborTop);
       const height = Math.abs(top - neighborTop);
       addWall(
@@ -1354,7 +1478,7 @@ function buildWalls(
         axis === "z" ? (currentHigher ? 1 : -1) : 0,
         bottom,
         height,
-        currentHigher ? tile.biome : neighbor.biome,
+        stepMaterialFor(higherTile),
       );
     }
   });
@@ -1421,21 +1545,88 @@ function createFloorMaterial(
 }
 
 function createOrganicLiquidGeometry() {
-  const geometry = new THREE.CylinderGeometry(0.57, 0.57, 0.08, 20, 1, false);
+  const geometry = new THREE.CylinderGeometry(1, 1, 0.08, 28, 1, false);
   const positions = geometry.attributes.position;
   for (let index = 0; index < positions.count; index += 1) {
     const x = positions.getX(index);
     const z = positions.getZ(index);
-    if (Math.abs(x) + Math.abs(z) < 0.01) continue;
+    const sourceRadius = Math.hypot(x, z);
+    if (sourceRadius < 0.01) continue;
     const angle = Math.atan2(z, x);
+    const cosine = Math.abs(Math.cos(angle));
+    const sine = Math.abs(Math.sin(angle));
+    const superellipse = Math.pow(
+      Math.pow(cosine, 4) + Math.pow(sine, 4),
+      -0.25,
+    );
     const variation =
-      1 + Math.sin(angle * 3 + 0.8) * 0.055 + Math.cos(angle * 5 - 0.35) * 0.035;
-    positions.setX(index, x * variation);
-    positions.setZ(index, z * variation);
+      1 + Math.sin(angle * 3 + 0.8) * 0.018 + Math.cos(angle * 5 - 0.35) * 0.012;
+    const radius = 0.56 * superellipse * variation;
+    positions.setX(index, Math.cos(angle) * radius);
+    positions.setZ(index, Math.sin(angle) * radius);
   }
   positions.needsUpdate = true;
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function createOrganicLiquidJunctionMesh(
+  floor: DungeonFloor,
+  indices: readonly number[],
+  kind: "water" | "lava",
+  material: THREE.Material,
+  geometry: THREE.BufferGeometry,
+) {
+  const included = new Set(indices);
+  const junctions: Array<{ x: number; y: number; elevation: number }> = [];
+  for (let vertexY = 1; vertexY < floor.height; vertexY += 1) {
+    for (let vertexX = 1; vertexX < floor.width; vertexX += 1) {
+      const surrounding = [
+        (vertexY - 1) * floor.width + vertexX - 1,
+        (vertexY - 1) * floor.width + vertexX,
+        vertexY * floor.width + vertexX,
+        vertexY * floor.width + vertexX - 1,
+      ];
+      const elevations = new Map<number, number>();
+      for (const index of surrounding) {
+        const tile = floor.tiles[index];
+        if (!included.has(index) || tile.kind !== kind || !tile.connected) continue;
+        elevations.set(tile.elevation, (elevations.get(tile.elevation) ?? 0) + 1);
+      }
+      for (const [elevation, count] of elevations) {
+        if (count < 3) continue;
+        junctions.push({ x: vertexX, y: vertexY, elevation });
+      }
+    }
+  }
+  if (!junctions.length) return null;
+  const mesh = new THREE.InstancedMesh(geometry, material, junctions.length);
+  mesh.name = `${kind} organic corner joins`;
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  junctions.forEach((junction, instanceIndex) => {
+    quaternion.setFromAxisAngle(
+      UP,
+      ((junction.x * 13 + junction.y * 7) % 12) * (Math.PI / 6),
+    );
+    const variation = 0.94 + ((junction.x * 5 + junction.y * 3) % 5) * 0.025;
+    scale.set(variation, 1, variation);
+    matrix.compose(
+      new THREE.Vector3(
+        junction.x - floor.width / 2,
+        junction.elevation * ELEVATION_STEP - 0.04 +
+          (kind === "water" ? 0.025 : 0.035),
+        junction.y - floor.height / 2,
+      ),
+      quaternion,
+      scale,
+    );
+    mesh.setMatrixAt(instanceIndex, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.receiveShadow = true;
+  return mesh;
 }
 
 function applyGlobalLighting(
@@ -1444,24 +1635,24 @@ function applyGlobalLighting(
 ) {
   state.ambientLight.intensity = clamp(
     options?.ambientIntensity ?? DEFAULT_GLOBAL_LIGHTING.ambientIntensity,
-    0.35,
-    5,
+    0.5,
+    8,
   );
   state.hemisphereLight.intensity = clamp(
     options?.hemisphereIntensity ?? DEFAULT_GLOBAL_LIGHTING.hemisphereIntensity,
     0.5,
-    6,
+    10,
   );
   state.keyLight.intensity = clamp(
     options?.keyIntensity ?? DEFAULT_GLOBAL_LIGHTING.keyIntensity,
     0.5,
-    8,
+    12,
   );
-  state.fillLight.intensity = Math.max(0.55, state.keyLight.intensity * 0.32);
+  state.fillLight.intensity = Math.max(1.5, state.keyLight.intensity * 0.46);
   state.renderer.toneMappingExposure = clamp(
     options?.exposure ?? DEFAULT_GLOBAL_LIGHTING.exposure,
     0.65,
-    2.5,
+    3.2,
   );
   state.hemisphereLight.color.copy(
     safeColor(options?.skyColor, DEFAULT_GLOBAL_LIGHTING.skyColor),
@@ -1472,6 +1663,13 @@ function applyGlobalLighting(
   state.keyLight.color.copy(
     safeColor(options?.keyColor, DEFAULT_GLOBAL_LIGHTING.keyColor),
   );
+  if (state.scene.fog instanceof THREE.FogExp2) {
+    state.scene.fog.density = clamp(
+      options?.fogDensity ?? DEFAULT_GLOBAL_LIGHTING.fogDensity,
+      0,
+      0.02,
+    );
+  }
 }
 
 function safeColor(
@@ -1527,6 +1725,56 @@ function tintFeatureGlow(root: THREE.Object3D, color: string | undefined) {
   });
 }
 
+function applyDoorAppearance(
+  root: THREE.Object3D,
+  door: NonNullable<Tile["door"]>,
+  index: number,
+) {
+  root.rotation.y =
+    door.orientation === "north-south"
+      ? 0
+      : door.orientation === "east-west"
+        ? Math.PI / 2
+        : ((index * 13) % 4) * (Math.PI / 2);
+  const styleColor = {
+    wood: new THREE.Color(0x5b3526),
+    iron: new THREE.Color(0x87949d),
+    stone: new THREE.Color(0x8d9292),
+  }[door.style];
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    if (object.name.includes("door-slab")) {
+      const source = Array.isArray(object.material)
+        ? object.material[0]
+        : object.material;
+      if (source instanceof THREE.MeshStandardMaterial) {
+        const material = source.clone();
+        material.color.copy(styleColor);
+        material.roughness = door.style === "iron" ? 0.34 : 0.82;
+        material.metalness = door.style === "iron" ? 0.76 : 0.04;
+        object.material = material;
+      }
+      if (door.state === "open") {
+        object.rotation.y = -Math.PI * 0.38;
+        object.position.x += 0.2;
+        object.position.z += 0.12;
+      }
+    }
+    if (door.state === "locked" && object.name.includes("door-band")) {
+      const source = Array.isArray(object.material)
+        ? object.material[0]
+        : object.material;
+      if (source instanceof THREE.MeshStandardMaterial) {
+        const material = source.clone();
+        material.color.set(0xb46b3e);
+        material.emissive.set(0x321008);
+        material.emissiveIntensity = 0.35;
+        object.material = material;
+      }
+    }
+  });
+}
+
 function createWallMaterial(
   atlas: THREE.Texture,
   biome: BiomeId,
@@ -1552,6 +1800,36 @@ function createWallMaterial(
     roughness: styles.has("New") ? 0.65 : 0.9,
     metalness: biome === "crystal" ? 0.11 : 0.02,
   });
+}
+
+function createElevationWallMaterial(
+  atlas: THREE.Texture,
+  tile: Tile,
+  styles: ReadonlySet<string>,
+) {
+  if (tile.kind === "water") {
+    return new THREE.MeshPhysicalMaterial({
+      color: safeColor(tile.liquid?.color, 0x5ccbd6),
+      transparent: true,
+      opacity: clamp(tile.liquid?.opacity ?? 0.8, 0.35, 0.92),
+      roughness: clamp(tile.liquid?.roughness ?? 0.2, 0.04, 1),
+      transmission: 0.08,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.2,
+      depthWrite: true,
+    });
+  }
+  if (tile.kind === "lava") {
+    const color = safeColor(tile.liquid?.color, 0xff642e);
+    return new THREE.MeshStandardMaterial({
+      color,
+      emissive: color.clone().multiplyScalar(0.82),
+      emissiveIntensity: 1.55,
+      roughness: clamp(tile.liquid?.roughness ?? 0.48, 0.04, 1),
+      metalness: 0.04,
+    });
+  }
+  return createWallMaterial(atlas, tile.biome, styles);
 }
 
 function atlasSlice(atlas: THREE.Texture, cell: number, colorTexture: boolean) {
@@ -1631,6 +1909,7 @@ function createFeatureModel(
     scale: [number, number, number] = [1, 1, 1],
   ) => {
     const object = new THREE.Mesh(geometry(key, factory), material);
+    object.name = key;
     object.position.set(...position);
     object.rotation.set(...rotation);
     object.scale.set(...scale);
@@ -2170,23 +2449,69 @@ function syncSelectionRoot(
     state.scene.remove(state.selectionRoot);
     disposeObjectTree(state.selectionRoot);
   }
-  const root = new THREE.Group();
-  root.name = "Selection overlays";
+  const root = createTileOverlayRoot(
+    state,
+    floor,
+    selected,
+    "Selection overlays",
+    0x56e4dd,
+    0xc7fffb,
+    0.24,
+  );
   state.scene.add(root);
   state.selectionRoot = root;
+}
+
+function syncPaintPreviewRoot(
+  state: SceneState,
+  floor: DungeonFloor,
+  selected: ReadonlySet<number>,
+) {
+  clearPaintPreviewRoot(state);
+  const root = createTileOverlayRoot(
+    state,
+    floor,
+    selected,
+    "Pending paint stroke",
+    0x58bfff,
+    0xe2f6ff,
+    0.3,
+  );
+  state.scene.add(root);
+  state.paintPreviewRoot = root;
+}
+
+function clearPaintPreviewRoot(state: SceneState) {
+  if (!state.paintPreviewRoot) return;
+  state.scene.remove(state.paintPreviewRoot);
+  disposeObjectTree(state.paintPreviewRoot);
+  state.paintPreviewRoot = null;
+}
+
+function createTileOverlayRoot(
+  state: SceneState,
+  floor: DungeonFloor,
+  selected: ReadonlySet<number>,
+  name: string,
+  fillColor: THREE.ColorRepresentation,
+  outlineColor: THREE.ColorRepresentation,
+  opacity: number,
+) {
+  const root = new THREE.Group();
+  root.name = name;
   const indices = [...selected].filter(
     (index) => Number.isInteger(index) && index >= 0 && index < floor.tiles.length,
   );
-  if (indices.length === 0) return;
+  if (indices.length === 0) return root;
   const geometry = new THREE.BoxGeometry(0.9, 0.038, 0.9);
   const fillMaterial = new THREE.MeshBasicMaterial({
-    color: 0x56e4dd,
+    color: fillColor,
     transparent: true,
-    opacity: 0.24,
+    opacity,
     depthWrite: false,
   });
   const outlineMaterial = new THREE.MeshBasicMaterial({
-    color: 0xc7fffb,
+    color: outlineColor,
     transparent: true,
     opacity: 0.82,
     wireframe: true,
@@ -2211,6 +2536,7 @@ function syncSelectionRoot(
   fill.renderOrder = 12;
   outline.renderOrder = 13;
   root.add(fill, outline);
+  return root;
 }
 
 function syncRoomPreviewRoot(
@@ -2281,11 +2607,25 @@ function updateCamera(state: SceneState, delta: number) {
     state.viewBlend += difference * (1 - Math.exp(-delta * 8.5));
   }
   const blend = smoothstep(state.viewBlend);
-  const offset = TOP_OFFSET.clone().lerp(ISO_OFFSET, blend);
+  const orbitDistance = CAMERA_DISTANCE;
+  const orbitOffset = new THREE.Vector3(
+    Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * orbitDistance,
+    Math.sin(state.orbitPitch) * orbitDistance,
+    Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * orbitDistance,
+  );
+  const threeDimensionalOffset =
+    state.cameraMode === "orbit" ? orbitOffset : ISO_OFFSET;
+  const offset = TOP_OFFSET.clone().lerp(threeDimensionalOffset, blend);
+  const threeDimensionalQuaternion =
+    state.cameraMode === "orbit"
+      ? ORBIT_QUATERNION.setFromRotationMatrix(
+          CAMERA_LOOK_MATRIX.lookAt(threeDimensionalOffset, ORIGIN, UP),
+        )
+      : ISO_QUATERNION;
   state.camera.position.copy(state.cameraTarget).add(offset);
   state.camera.quaternion.slerpQuaternions(
     TOP_QUATERNION,
-    ISO_QUATERNION,
+    threeDimensionalQuaternion,
     blend,
   );
   state.camera.updateMatrixWorld();
@@ -2435,6 +2775,10 @@ function brushSizeForTool(tool: ViewportTool, brushRadius: number) {
   return ["room", "connector", "door", "feature", "lighting"].includes(tool)
     ? 1
     : brushRadius;
+}
+
+function supportsPaintStroke(tool: ViewportTool) {
+  return !["room", "connector", "door", "feature", "lighting"].includes(tool);
 }
 
 function tileLine(from: TileHit, to: TileHit) {

@@ -352,6 +352,15 @@ button:disabled {
   display: block;
 }
 
+.menu-label {
+  padding: 7px 9px 4px;
+  color: #71858b;
+  font-size: 7px;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
 .file-menu strong {
   color: var(--text);
   font-size: 10px;
@@ -368,6 +377,22 @@ button:disabled {
   height: 1px;
   margin: 4px 7px;
   background: var(--line);
+}
+
+.dungeon-canvas {
+  cursor: crosshair;
+}
+
+.dungeon-canvas.tool-select {
+  cursor: cell;
+}
+
+.dungeon-canvas.tool-pan {
+  cursor: grab;
+}
+
+.dungeon-canvas.tool-pan:active {
+  cursor: grabbing;
 }
 
 [data-tip] {

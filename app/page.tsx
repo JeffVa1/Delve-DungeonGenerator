@@ -73,6 +73,7 @@ import type {
   LightFeature,
   RoomTemplate,
   Tile,
+  TileDoorConfig,
   TileKind,
 } from "@/lib/dungeon";
 
@@ -111,6 +112,7 @@ interface GlobalLightingState {
   skyColor: string;
   groundColor: string;
   keyColor: string;
+  fogDensity: number;
 }
 
 interface HistoryEntry {
@@ -137,14 +139,51 @@ const DEFAULT_OPTIONS: DungeonOptions = {
 };
 
 const DEFAULT_LIGHTING: GlobalLightingState = {
-  ambientIntensity: 1.35,
-  hemisphereIntensity: 2.55,
-  keyIntensity: 3.45,
-  exposure: 1.38,
-  skyColor: "#bfefff",
-  groundColor: "#344653",
-  keyColor: "#e8fbff",
+  ambientIntensity: 2.35,
+  hemisphereIntensity: 4.4,
+  keyIntensity: 5.8,
+  exposure: 1.72,
+  skyColor: "#e4f8ff",
+  groundColor: "#60727e",
+  keyColor: "#ffffff",
+  fogDensity: 0.0015,
 };
+
+const GLOBAL_LIGHTING_PRESETS: Array<{
+  id: string;
+  label: string;
+  values: GlobalLightingState;
+}> = [
+  { id: "bright", label: "Bright", values: DEFAULT_LIGHTING },
+  {
+    id: "soft",
+    label: "Soft",
+    values: {
+      ambientIntensity: 1.9,
+      hemisphereIntensity: 3.5,
+      keyIntensity: 4.2,
+      exposure: 1.55,
+      skyColor: "#dff6ff",
+      groundColor: "#52636e",
+      keyColor: "#fff4dc",
+      fogDensity: 0.0025,
+    },
+  },
+  {
+    id: "dramatic",
+    label: "Dramatic",
+    values: {
+      ambientIntensity: 1.25,
+      hemisphereIntensity: 2.7,
+      keyIntensity: 7.2,
+      exposure: 1.62,
+      skyColor: "#b7dff4",
+      groundColor: "#34414a",
+      keyColor: "#fff0cf",
+      fogDensity: 0.001,
+    },
+  },
+];
 
 const INITIAL_PROJECT: ProjectState = {
   options: DEFAULT_OPTIONS,
@@ -195,7 +234,7 @@ const TOOL_GROUPS: Array<{
         label: "Floor brush",
         icon: Grid3X3,
         shortcut: "B",
-        hint: "Carve walkable floor with the active brush.",
+        hint: "Drag to preview floor tiles, then release to carve them.",
       },
       {
         id: "room",
@@ -209,7 +248,7 @@ const TOOL_GROUPS: Array<{
         label: "Erase",
         icon: Eraser,
         shortcut: "X",
-        hint: "Return tiles to the void and clean linked features.",
+        hint: "Preview an erase stroke, then release to apply it safely.",
       },
     ],
   },
@@ -223,28 +262,28 @@ const TOOL_GROUPS: Array<{
         label: "Biome",
         icon: Paintbrush,
         shortcut: "T",
-        hint: "Paint biome materials onto tiles, rooms, or a whole level.",
+        hint: "Preview biome materials, then release to apply the stroke.",
       },
       {
         id: "water",
         label: "Water",
         icon: Waves,
         shortcut: "W",
-        hint: "Paint a connected reflective water surface.",
+        hint: "Preview a connected water surface, then release to apply it.",
       },
       {
         id: "lava",
         label: "Lava",
         icon: Flame,
         shortcut: "L",
-        hint: "Paint emissive lava and volcanic stone.",
+        hint: "Preview emissive lava, then release to apply the stroke.",
       },
       {
         id: "elevation",
         label: "Elevation",
         icon: Mountain,
         shortcut: "G",
-        hint: "Grade tiles up, down, or to an exact height.",
+        hint: "Preview the affected area, then release to grade its height.",
       },
     ],
   },
@@ -258,7 +297,7 @@ const TOOL_GROUPS: Array<{
         label: "Door",
         icon: DoorOpen,
         shortcut: "D",
-        hint: "Place a clearly modeled door on a walkable tile.",
+        hint: "Preview a configured doorway, then release to place it.",
       },
       {
         id: "connector",
@@ -279,7 +318,7 @@ const TOOL_GROUPS: Array<{
         label: "Feature",
         icon: Sparkles,
         shortcut: "P",
-        hint: "Place readable 3D props such as altars, crystals, and traps.",
+        hint: "Preview a prop, then release to place it on one tile.",
       },
     ],
   },
@@ -290,10 +329,10 @@ const TOOL_GROUPS: Array<{
     tools: [
       {
         id: "lighting",
-        label: "Place light",
+        label: "Lighting",
         icon: Lightbulb,
         shortcut: "I",
-        hint: "Choose a fixture, then click a tile to place an independent light.",
+        hint: "Choose a fixture, preview its tile, then release to place it.",
       },
     ],
   },
@@ -413,6 +452,7 @@ function clearProjectIndices(
     lightFixture: undefined,
     light: undefined,
     liquid: undefined,
+    door: undefined,
     roomId: undefined,
   },
 ): ProjectState {
@@ -446,7 +486,10 @@ function clearProjectIndices(
       tileIndex(connector.x, connector.y, floor.width),
     );
     return reconcileFloor({
-      ...paintTiles(floor, reciprocalIndices, { feature: undefined }),
+      ...paintTiles(floor, reciprocalIndices, {
+        feature: undefined,
+        door: undefined,
+      }),
       connectors: floor.connectors.filter(
         (connector) => !reciprocalLinks.some((removed) => removed.id === connector.id),
       ),
@@ -481,6 +524,9 @@ function validateProjectFile(value: unknown): value is {
   const validLightFixtures = new Set(LIGHTING_OPTIONS.map((option) => option.id));
   const validOrientations = new Set(["auto", "north", "east", "south", "west"]);
   const validEdgeStyles = new Set(["organic", "tile"]);
+  const validDoorStyles = new Set(["wood", "iron", "stone"]);
+  const validDoorStates = new Set(["closed", "open", "locked"]);
+  const validDoorOrientations = new Set(["auto", "north-south", "east-west"]);
   const options = value.options;
   const numericOption = (name: string, minimum: number, maximum: number) =>
     typeof options[name] === "number" &&
@@ -514,10 +560,11 @@ function validateProjectFile(value: unknown): value is {
       (lighting[name] as number) >= minimum &&
       (lighting[name] as number) <= maximum;
     if (
-      !bounded("ambientIntensity", 0.4, 4) ||
-      !bounded("hemisphereIntensity", 0.4, 5) ||
-      !bounded("keyIntensity", 0.4, 6) ||
-      !bounded("exposure", 0.6, 2.5) ||
+      !bounded("ambientIntensity", 0.4, 8) ||
+      !bounded("hemisphereIntensity", 0.4, 10) ||
+      !bounded("keyIntensity", 0.4, 12) ||
+      !bounded("exposure", 0.6, 3.2) ||
+      (lighting.fogDensity !== undefined && !bounded("fogDensity", 0, 0.02)) ||
       !["skyColor", "groundColor", "keyColor"].every(
         (name) => typeof lighting[name] === "string" && (lighting[name] as string).length <= 32,
       )
@@ -609,6 +656,13 @@ function validateProjectFile(value: unknown): value is {
           tile.liquid.roughness >= 0 &&
           tile.liquid.roughness <= 1 &&
           validEdgeStyles.has(tile.liquid.edgeStyle as string));
+      const doorValid =
+        tile.door === undefined ||
+        (tile.feature === "door" &&
+          isRecord(tile.door) &&
+          validDoorStyles.has(tile.door.style as string) &&
+          validDoorStates.has(tile.door.state as string) &&
+          validDoorOrientations.has(tile.door.orientation as string));
       if (liquidValid && isRecord(tile.liquid)) {
         liquidStyles.add(
           [
@@ -631,7 +685,8 @@ function validateProjectFile(value: unknown): value is {
         (tile.roomId === undefined ||
           (typeof tile.roomId === "string" && roomIds.has(tile.roomId))) &&
         lightValid &&
-        liquidValid
+        liquidValid &&
+        doorValid
       );
     });
     const connectorsValid = floor.connectors.every(
@@ -794,7 +849,15 @@ export default function Home() {
     useState<ConnectorKind>("stairs-down");
   const [connectorTarget, setConnectorTarget] = useState(1);
   const [featureType, setFeatureType] = useState<FeatureType>("crystal");
+  const [doorStyle, setDoorStyle] =
+    useState<TileDoorConfig["style"]>("wood");
+  const [doorState, setDoorState] =
+    useState<TileDoorConfig["state"]>("closed");
+  const [doorOrientation, setDoorOrientation] =
+    useState<TileDoorConfig["orientation"]>("auto");
   const [lightType, setLightType] = useState<LightFeature>("torch");
+  const [lightingPanel, setLightingPanel] =
+    useState<"fixtures" | "global">("fixtures");
   const [lightColor, setLightColor] = useState("#ff9a52");
   const [lightIntensity, setLightIntensity] = useState(2.8);
   const [lightRadius, setLightRadius] = useState(5);
@@ -827,7 +890,7 @@ export default function Home() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [cameraCommand, setCameraCommand] = useState<{
     id: number;
-    type: "zoom-in" | "zoom-out" | "fit";
+    type: "zoom-in" | "zoom-out" | "fit" | "reset-orbit";
   }>({ id: 0, type: "fit" });
   const [status, setStatus] = useState("Ready");
   const [dirty, setDirty] = useState(false);
@@ -843,6 +906,8 @@ export default function Home() {
   const transactionRef = useRef({ key: "", time: 0 });
   const renderCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileButtonRef = useRef<HTMLButtonElement>(null);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
   const contextRef = useRef<HTMLDivElement>(null);
 
   const syncHistoryUi = useCallback(() => {
@@ -939,6 +1004,11 @@ export default function Home() {
         setLightFlicker(first.light.flicker);
         setLightCastsShadows(first.light.castsShadows);
         setLightOrientation(first.light.orientation);
+      }
+      if (first.feature === "door" && first.door) {
+        setDoorStyle(first.door.style);
+        setDoorState(first.door.state);
+        setDoorOrientation(first.door.orientation);
       }
     },
     [currentFloor],
@@ -1118,7 +1188,7 @@ export default function Home() {
                   ...paintTiles(
                     floor,
                     [tileIndex(x, y, floor.width)],
-                    { feature: undefined },
+                    { feature: undefined, door: undefined },
                   ),
                   connectors: floor.connectors.filter(
                     (connector) => connector.x !== x || connector.y !== y,
@@ -1149,7 +1219,12 @@ export default function Home() {
               const carved = paintTiles(
                 next,
                 [tileIndex(x, y, next.width)],
-                { kind: "floor", feature, liquid: undefined },
+                {
+                  kind: "floor",
+                  feature,
+                  door: undefined,
+                  liquid: undefined,
+                },
               );
               return {
                 ...carved,
@@ -1268,6 +1343,7 @@ export default function Home() {
             (current) =>
               clearProjectIndices(current, safeFloorIndex, indices, {
                 feature: undefined,
+                door: undefined,
               }),
             "Remove features",
             "erase-features:floor:" + safeFloorIndex,
@@ -1311,6 +1387,7 @@ export default function Home() {
         patch = {
           kind: "water",
           feature: undefined,
+          door: undefined,
           lightFixture: undefined,
           light: undefined,
           connected: connectedTextures,
@@ -1327,6 +1404,7 @@ export default function Home() {
           kind: "lava",
           biome: "lava",
           feature: undefined,
+          door: undefined,
           lightFixture: undefined,
           light: undefined,
           connected: connectedTextures,
@@ -1342,10 +1420,24 @@ export default function Home() {
         patch = { elevation: paintElevation };
         label = "Set elevation";
       } else if (tool === "door") {
-        patch = { kind: "floor", feature: "door", liquid: undefined };
+        patch = {
+          kind: "floor",
+          feature: "door",
+          door: {
+            style: doorStyle,
+            state: doorState,
+            orientation: doorOrientation,
+          },
+          liquid: undefined,
+        };
         label = "Place door";
       } else if (tool === "feature") {
-        patch = { kind: "floor", feature: featureType, liquid: undefined };
+        patch = {
+          kind: "floor",
+          feature: featureType,
+          door: undefined,
+          liquid: undefined,
+        };
         label =
           "Place " +
           (FEATURES.find((feature) => feature.id === featureType)?.label ||
@@ -1392,6 +1484,9 @@ export default function Home() {
       connectedTextures,
       currentFloor.width,
       currentFloor.tiles,
+      doorOrientation,
+      doorState,
+      doorStyle,
       elevationMode,
       elevationStep,
       eraseMode,
@@ -1471,7 +1566,12 @@ export default function Home() {
               }
             : undefined,
       ...(tileKind !== "floor"
-        ? { feature: undefined, lightFixture: undefined, light: undefined }
+        ? {
+            feature: undefined,
+            door: undefined,
+            lightFixture: undefined,
+            light: undefined,
+          }
         : {}),
       ...(tileKind === "void" ? { roomId: undefined } : {}),
     };
@@ -1530,6 +1630,72 @@ export default function Home() {
     waterEdgeStyle,
     waterOpacity,
     waterRoughness,
+  ]);
+
+  const applySelectedDoorProperties = useCallback(() => {
+    const doorIndices = selectedIndices.filter(
+      (index) => currentFloor.tiles[index]?.feature === "door",
+    );
+    if (!doorIndices.length) {
+      announce("Select at least one door");
+      return;
+    }
+    commitCurrentFloor(
+      (floor) =>
+        paintTiles(floor, doorIndices, {
+          door: {
+            style: doorStyle,
+            state: doorState,
+            orientation: doorOrientation,
+          },
+        }),
+      "Update selected doors",
+    );
+  }, [
+    announce,
+    commitCurrentFloor,
+    currentFloor.tiles,
+    doorOrientation,
+    doorState,
+    doorStyle,
+    selectedIndices,
+  ]);
+
+  const applySelectedLightProperties = useCallback(() => {
+    const lightIndices = selectedIndices.filter(
+      (index) => Boolean(currentFloor.tiles[index]?.lightFixture),
+    );
+    if (!lightIndices.length) {
+      announce("Select at least one placed light");
+      return;
+    }
+    commitCurrentFloor(
+      (floor) =>
+        paintTiles(floor, lightIndices, {
+          lightFixture: lightType,
+          light: {
+            color: lightColor,
+            intensity: lightIntensity,
+            radius: lightRadius,
+            flicker: lightFlicker,
+            castsShadows: lightCastsShadows,
+            orientation: lightOrientation,
+          },
+        }),
+      "Update selected lights",
+    );
+  }, [
+    announce,
+    commitCurrentFloor,
+    currentFloor.tiles,
+    lightCastsShadows,
+    lightColor,
+    lightFlicker,
+    lightIntensity,
+    lightOrientation,
+    lightRadius,
+    lightType,
+    selectedIndices,
   ]);
 
   const generate = useCallback(() => {
@@ -1615,17 +1781,19 @@ export default function Home() {
           current,
           previousIndex,
           [anchorIndex],
-          { kind: "floor", feature: undefined },
+          { kind: "floor", feature: undefined, door: undefined },
         );
         const basePrevious = detached.floors[previousIndex];
         const linkedPrevious = paintTiles(basePrevious, [anchorIndex], {
           kind: "floor",
           feature: "stairs-down",
+          door: undefined,
           liquid: undefined,
         });
         const linkedNew = paintTiles(nextLevel, [anchorIndex], {
           kind: "floor",
           feature: "stairs-up",
+          door: undefined,
           liquid: undefined,
         });
         const downId = linkedPrevious.id + "-to-" + linkedNew.id;
@@ -1745,7 +1913,7 @@ export default function Home() {
     }
   };
 
-  const chooseLightPreset = (fixture: LightFeature) => {
+  const applyLightPresetValues = (fixture: LightFeature) => {
     const preset = LIGHTING_OPTIONS.find((option) => option.id === fixture);
     if (!preset) return;
     setLightType(preset.id);
@@ -1755,6 +1923,16 @@ export default function Home() {
     setLightFlicker(preset.flicker);
     setLightCastsShadows(false);
     setLightOrientation("auto");
+  };
+
+  const chooseLightPreset = (fixture: LightFeature) => {
+    applyLightPresetValues(fixture);
+    setLightingPanel("fixtures");
+    changeTool("lighting");
+  };
+
+  const chooseGlobalLighting = () => {
+    setLightingPanel("global");
     changeTool("lighting");
   };
 
@@ -1857,7 +2035,10 @@ export default function Home() {
         () => ({
           options: parsed.options,
           floors: parsed.floors,
-          lighting: parsed.lighting || DEFAULT_LIGHTING,
+          lighting: {
+            ...DEFAULT_LIGHTING,
+            ...(parsed.lighting || {}),
+          },
         }),
         "Import project",
       );
@@ -1896,6 +2077,16 @@ export default function Home() {
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [fileMenuOpen, levelMenuOpen]);
+
+  useEffect(() => {
+    if (!fileMenuOpen) return;
+    const frame = requestAnimationFrame(() => {
+      fileMenuRef.current
+        ?.querySelector<HTMLButtonElement>("[role='menuitem']")
+        ?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fileMenuOpen]);
 
   useEffect(() => {
     const shortcuts: Record<string, ViewportTool> = {
@@ -1944,6 +2135,10 @@ export default function Home() {
         setViewMode("iso");
         return;
       }
+      if (event.key === "3") {
+        setViewMode("orbit");
+        return;
+      }
       if (event.key === "PageUp") {
         event.preventDefault();
         setFloorIndex((index) => Math.max(0, index - 1));
@@ -1973,7 +2168,10 @@ export default function Home() {
         return;
       }
       const nextTool = shortcuts[key];
-      if (nextTool) changeTool(nextTool);
+      if (nextTool) {
+        if (nextTool === "lighting") setLightingPanel("fixtures");
+        changeTool(nextTool);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -2052,6 +2250,15 @@ export default function Home() {
             >
               <Move3D size={14} /> <span className="command-label">Isometric</span>
             </button>
+            <button
+              className={viewMode === "orbit" ? "is-active" : ""}
+              onClick={() => setViewMode("orbit")}
+              aria-pressed={viewMode === "orbit"}
+              aria-label="Orbit camera"
+              title="Rotate with the Pan tool or Alt-drag"
+            >
+              <RotateCw size={14} /> <span className="command-label">Orbit</span>
+            </button>
           </div>
           <button
             className="icon-command"
@@ -2127,6 +2334,7 @@ export default function Home() {
           </button>
           <div className="file-menu-wrap">
             <button
+              ref={fileButtonRef}
               className="file-button"
               onClick={() => setFileMenuOpen((open) => !open)}
               aria-expanded={fileMenuOpen}
@@ -2136,25 +2344,61 @@ export default function Home() {
               <Menu size={15} /> <span className="command-label">File</span> <ChevronDown size={13} />
             </button>
             {fileMenuOpen && (
-              <div className="file-menu">
-                <button onClick={() => fileInputRef.current?.click()}>
+              <div
+                ref={fileMenuRef}
+                className="file-menu"
+                role="menu"
+                aria-label="Project and export"
+                onKeyDown={(event) => {
+                  const items = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                      "[role='menuitem']",
+                    ),
+                  );
+                  const currentIndex = items.indexOf(
+                    document.activeElement as HTMLButtonElement,
+                  );
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setFileMenuOpen(false);
+                    fileButtonRef.current?.focus();
+                    return;
+                  }
+                  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                    return;
+                  }
+                  event.preventDefault();
+                  const nextIndex =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? items.length - 1
+                        : event.key === "ArrowDown"
+                          ? (currentIndex + 1 + items.length) % items.length
+                          : (currentIndex - 1 + items.length) % items.length;
+                  items[nextIndex]?.focus();
+                }}
+              >
+                <div className="menu-label" role="presentation">Project</div>
+                <button role="menuitem" onClick={() => fileInputRef.current?.click()}>
                   <Upload size={15} />
                   <span><strong>Open project</strong><small>Validated DELVE JSON</small></span>
                 </button>
-                <button onClick={exportJson}>
+                <button role="menuitem" onClick={exportJson}>
                   <FileJson size={15} />
                   <span><strong>Save project</strong><small>All levels and settings</small></span>
                 </button>
-                <div className="menu-rule" />
-                <button onClick={exportPng}>
+                <div className="menu-rule" role="separator" />
+                <div className="menu-label" role="presentation">Export current view</div>
+                <button role="menuitem" onClick={exportPng}>
                   <ImageDown size={15} />
                   <span><strong>3D view PNG</strong><small>Current camera</small></span>
                 </button>
-                <button onClick={exportSvg}>
+                <button role="menuitem" onClick={exportSvg}>
                   <Grid3X3 size={15} />
                   <span><strong>Top-down SVG</strong><small>Current level</small></span>
                 </button>
-                <button onClick={exportObj}>
+                <button role="menuitem" onClick={exportObj}>
                   <Box size={15} />
                   <span><strong>3D level OBJ</strong><small>Geometry export</small></span>
                 </button>
@@ -2233,26 +2477,45 @@ export default function Home() {
               role="toolbar"
               aria-label={
                 activeGroup === "lighting"
-                  ? "Light fixture presets"
+                  ? "Lighting controls"
                   : activeGroupDefinition.label + " tools"
               }
             >
               {activeGroup === "lighting"
-                ? LIGHTING_OPTIONS.map((preset) => {
-                    const Icon = preset.icon;
-                    return (
+                ? (
+                  <>
+                    <button
+                      className={lightingPanel === "global" ? "is-active" : ""}
+                      onClick={chooseGlobalLighting}
+                      aria-pressed={lightingPanel === "global"}
+                      title="Global illumination, exposure, and atmosphere"
+                    >
+                      <Sun size={15} />
+                      <span>Global</span>
+                    </button>
+                    {LIGHTING_OPTIONS.map((preset) => {
+                      const Icon = preset.icon;
+                      return (
                       <button
                         key={preset.id}
-                        className={lightType === preset.id ? "is-active" : ""}
+                        className={
+                          lightingPanel === "fixtures" && lightType === preset.id
+                            ? "is-active"
+                            : ""
+                        }
                         onClick={() => chooseLightPreset(preset.id)}
-                        aria-pressed={lightType === preset.id}
+                        aria-pressed={
+                          lightingPanel === "fixtures" && lightType === preset.id
+                        }
                         title={preset.label + ". " + preset.description}
                       >
                         <Icon size={15} />
                         <span>{preset.label}</span>
                       </button>
-                    );
-                  })
+                      );
+                    })}
+                  </>
+                )
                 : activeGroupDefinition.tools.map((definition) => {
                     const Icon = definition.icon;
                     return (
@@ -2416,6 +2679,7 @@ export default function Home() {
               cameraCommand={cameraCommand}
               globalLighting={globalLighting}
               maxDynamicLights={24}
+              lightingPlacementEnabled={lightingPanel === "fixtures"}
               onSelectionChange={(next) => {
                 updateSelection(next);
                 if (next.size) {
@@ -2533,15 +2797,28 @@ export default function Home() {
                   const Icon = activeTool.icon;
                   return <Icon size={13} />;
                 })()}
-                <strong>{activeTool.label}</strong>
-                <span>{activeTool.hint}</span>
+                <strong>
+                  {tool === "lighting" && lightingPanel === "global"
+                    ? "Global lighting"
+                    : activeTool.label}
+                </strong>
+                <span>
+                  {tool === "lighting" && lightingPanel === "global"
+                    ? "Adjust scene-wide illumination without painting tiles."
+                    : activeTool.hint}
+                </span>
               </span>
               <span className="status-center">
-                <MousePointer2 size={12} /> Left drag edits
+                <MousePointer2 size={12} />
+                {tool === "pan" && viewMode === "orbit"
+                  ? "Left drag rotates"
+                  : tool === "select"
+                    ? "Left drag selects"
+                    : "Drag previews · release applies"}
                 <span className="status-divider" />
                 <Hand size={12} /> Middle drag pans
                 <span className="status-divider" />
-                Wheel zooms
+                {viewMode === "orbit" ? "Wheel zooms · Alt drag rotates" : "Wheel zooms"}
               </span>
               <span>
                 {selected.size
@@ -2565,7 +2842,9 @@ export default function Home() {
                       ? "ROOM LIBRARY"
                       : inspectorMode === "levels"
                         ? "LEVEL MANAGER"
-                        : tool === "select" && selected.size
+                        : tool === "lighting" && lightingPanel === "global"
+                          ? "SCENE SETTINGS"
+                          : tool === "select" && selected.size
                           ? "SELECTION"
                           : "TOOL SETTINGS"}
                 </small>
@@ -2576,7 +2855,9 @@ export default function Home() {
                       ? "Place a room"
                       : inspectorMode === "levels"
                         ? currentFloor.name
-                        : activeTool.label}
+                        : tool === "lighting" && lightingPanel === "global"
+                          ? "Global lighting"
+                          : activeTool.label}
                 </strong>
               </span>
               <button
@@ -3241,6 +3522,152 @@ export default function Home() {
                       </button>
                     </div>
 
+                    {selectedTiles.some((tile) => tile.feature === "door") && (
+                      <div className="config-section">
+                        <div className="config-section-header">
+                          <span>
+                            <strong>Selected door</strong>
+                            <small>Edit every selected doorway</small>
+                          </span>
+                          <DoorOpen size={16} />
+                        </div>
+                        <div className="form-stack">
+                          <label>
+                            <span>Material</span>
+                            <select
+                              value={doorStyle}
+                              onChange={(event) =>
+                                setDoorStyle(
+                                  event.target.value as TileDoorConfig["style"],
+                                )
+                              }
+                            >
+                              <option value="wood">Wood</option>
+                              <option value="iron">Iron</option>
+                              <option value="stone">Stone</option>
+                            </select>
+                          </label>
+                          <label>
+                            <span>State</span>
+                            <select
+                              value={doorState}
+                              onChange={(event) =>
+                                setDoorState(
+                                  event.target.value as TileDoorConfig["state"],
+                                )
+                              }
+                            >
+                              <option value="closed">Closed</option>
+                              <option value="open">Open</option>
+                              <option value="locked">Locked</option>
+                            </select>
+                          </label>
+                          <label>
+                            <span>Orientation</span>
+                            <select
+                              value={doorOrientation}
+                              onChange={(event) =>
+                                setDoorOrientation(
+                                  event.target.value as TileDoorConfig["orientation"],
+                                )
+                              }
+                            >
+                              <option value="auto">Auto</option>
+                              <option value="north-south">North / south</option>
+                              <option value="east-west">East / west</option>
+                            </select>
+                          </label>
+                          <button
+                            className="secondary-action full"
+                            onClick={applySelectedDoorProperties}
+                          >
+                            Apply door settings
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {selectedTiles.some((tile) => tile.lightFixture) && (
+                      <div className="config-section">
+                        <div className="config-section-header">
+                          <span>
+                            <strong>Selected light</strong>
+                            <small>Edit every selected fixture</small>
+                          </span>
+                          <Lightbulb size={16} />
+                        </div>
+                        <div className="form-stack">
+                          <label>
+                            <span>Fixture</span>
+                            <select
+                              value={lightType}
+                              onChange={(event) =>
+                                applyLightPresetValues(
+                                  event.target.value as LightFeature,
+                                )
+                              }
+                            >
+                              {LIGHTING_OPTIONS.map((option) => (
+                                <option key={option.id} value={option.id}>
+                                  {option.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="color-control">
+                            <span>Color</span>
+                            <div className="color-row">
+                              <input
+                                className="color-input"
+                                type="color"
+                                value={lightColor}
+                                onChange={(event) =>
+                                  setLightColor(event.target.value)
+                                }
+                              />
+                              <output>{lightColor}</output>
+                            </div>
+                          </label>
+                          <label className="range-control">
+                            <span>
+                              Brightness
+                              <output>{lightIntensity.toFixed(1)}</output>
+                            </span>
+                            <input
+                              type="range"
+                              min="0.5"
+                              max="6"
+                              step="0.1"
+                              value={lightIntensity}
+                              onChange={(event) =>
+                                setLightIntensity(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <label className="range-control">
+                            <span>
+                              Range <output>{lightRadius} tiles</output>
+                            </span>
+                            <input
+                              type="range"
+                              min="2"
+                              max="12"
+                              value={lightRadius}
+                              onChange={(event) =>
+                                setLightRadius(Number(event.target.value))
+                              }
+                            />
+                          </label>
+                          <button
+                            className="secondary-action full"
+                            onClick={applySelectedLightProperties}
+                          >
+                            Apply light settings
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {selectedRoom && (
                       <>
                         <div className="section-divider" />
@@ -3315,7 +3742,8 @@ export default function Home() {
                   <>
                     <div className="intro-copy">
                       Navigate without changing tiles. Middle-drag pans from
-                      every tool, and the mouse wheel controls zoom.
+                      every tool, the mouse wheel controls zoom, and Orbit view
+                      rotates with left-drag or Alt-drag.
                     </div>
                     <div className="config-section">
                       <div className="config-section-header">
@@ -3339,6 +3767,13 @@ export default function Home() {
                         >
                           Isometric
                         </button>
+                        <button
+                          className={viewMode === "orbit" ? "is-active" : ""}
+                          onClick={() => setViewMode("orbit")}
+                          aria-pressed={viewMode === "orbit"}
+                        >
+                          Orbit
+                        </button>
                       </div>
                       <button
                         className="secondary-action full"
@@ -3351,6 +3786,19 @@ export default function Home() {
                       >
                         <Move3D size={14} /> Fit dungeon to view
                       </button>
+                      {viewMode === "orbit" && (
+                        <button
+                          className="secondary-action full"
+                          onClick={() =>
+                            setCameraCommand((command) => ({
+                              id: command.id + 1,
+                              type: "reset-orbit",
+                            }))
+                          }
+                        >
+                          <RotateCw size={14} /> Reset orbit angle
+                        </button>
+                      )}
                     </div>
                     <div className="form-stack">
                       <label>
@@ -3385,8 +3833,8 @@ export default function Home() {
                   <>
                     <div className="intro-copy">
                       {tool === "floor"
-                        ? "Carve walkable tiles using the active biome and height."
-                        : "Repaint the material of existing dungeon surfaces."}
+                        ? "Drag to preview walkable tiles using the active biome and height; release once to apply."
+                        : "Drag to preview a material stroke on existing surfaces; release once to apply."}
                     </div>
                     <div className="form-stack">
                       <label>
@@ -3457,7 +3905,7 @@ export default function Home() {
                   <>
                     <div className="intro-copy">
                       Configure the {tool} surface, then paint directly across
-                      the dungeon grid.
+                      the dungeon grid. The stroke renders once when released.
                     </div>
                     <div className="form-stack">
                       <label className="color-control">
@@ -3589,7 +4037,7 @@ export default function Home() {
                   <>
                     <div className="intro-copy">
                       Sculpt height inside a single floor. Each elevation step
-                      represents five feet.
+                      represents five feet; release the stroke to rebuild once.
                     </div>
                     <div className="mini-segmented full">
                       {(["raise", "lower", "absolute"] as ElevationMode[]).map(
@@ -3660,27 +4108,70 @@ export default function Home() {
                   </>
                 ) : tool === "door" ? (
                   <>
-                    <div className="empty-inspector">
-                      <DoorOpen size={30} />
-                      <strong>Place door</strong>
-                      <p>
-                        Click a walkable tile to add a clearly modeled doorway.
-                        Existing room geometry and independent lighting are kept.
-                      </p>
+                    <div className="intro-copy">
+                      Configure the doorway, then click a walkable tile. Door
+                      placement preserves independent lighting.
                     </div>
-                    <div className="compact-control-group">
-                      <span>
-                        <strong>Placement</strong>
-                        <small>One door per click</small>
-                      </span>
-                      <span className="control-value">Single tile</span>
+                    <div className="form-stack">
+                      <label>
+                        <span>Door material</span>
+                        <select
+                          value={doorStyle}
+                          onChange={(event) =>
+                            setDoorStyle(
+                              event.target.value as TileDoorConfig["style"],
+                            )
+                          }
+                        >
+                          <option value="wood">Wood</option>
+                          <option value="iron">Iron</option>
+                          <option value="stone">Stone</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>Door state</span>
+                        <select
+                          value={doorState}
+                          onChange={(event) =>
+                            setDoorState(
+                              event.target.value as TileDoorConfig["state"],
+                            )
+                          }
+                        >
+                          <option value="closed">Closed</option>
+                          <option value="open">Open</option>
+                          <option value="locked">Locked</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span>Orientation</span>
+                        <select
+                          value={doorOrientation}
+                          onChange={(event) =>
+                            setDoorOrientation(
+                              event.target.value as TileDoorConfig["orientation"],
+                            )
+                          }
+                        >
+                          <option value="auto">Auto</option>
+                          <option value="north-south">North / south</option>
+                          <option value="east-west">East / west</option>
+                        </select>
+                      </label>
+                      <div className="compact-control-group">
+                        <span>
+                          <strong>Placement</strong>
+                          <small>Preview on press, apply on release</small>
+                        </span>
+                        <span className="control-value">Single tile</span>
+                      </div>
                     </div>
                   </>
                 ) : tool === "connector" ? (
                   <>
                     <div className="intro-copy">
                       Place a paired entrance or exit at the same coordinates on
-                      two dungeon levels.
+                      two dungeon levels. Preview the target tile, then release.
                     </div>
                     <div className="form-stack">
                       <label>
@@ -3750,16 +4241,25 @@ export default function Home() {
                         );
                       })}
                     </div>
+                    <div className="compact-control-group">
+                      <span>
+                        <strong>Placement</strong>
+                        <small>Preview on press, apply on release</small>
+                      </span>
+                      <span className="control-value">Single tile</span>
+                    </div>
                   </>
                 ) : tool === "lighting" ? (
                   <>
-                    <div className="intro-copy">
-                      Place an independent light without replacing doors, props,
-                      or other room features.
-                    </div>
+                    {lightingPanel === "fixtures" && (
+                      <>
+                        <div className="intro-copy">
+                          Place an independent light without replacing doors,
+                          props, or other room features. Release to apply.
+                        </div>
                     <div
                       className="lighting-preset-grid"
-                      role="radiogroup"
+                      role="toolbar"
                       aria-label="Light fixture preset"
                     >
                       {LIGHTING_OPTIONS.map((preset) => {
@@ -3772,8 +4272,7 @@ export default function Home() {
                               (lightType === preset.id ? " is-active" : "")
                             }
                             onClick={() => chooseLightPreset(preset.id)}
-                            aria-checked={lightType === preset.id}
-                            role="radio"
+                            aria-pressed={lightType === preset.id}
                           >
                             <Icon size={18} />
                             <span>
@@ -3783,8 +4282,8 @@ export default function Home() {
                           </button>
                         );
                       })}
-                    </div>
-                    <div className="config-section">
+                        </div>
+                        <div className="config-section">
                       <div className="config-section-header">
                         <span>
                           <strong>Fixture light</strong>
@@ -3879,14 +4378,38 @@ export default function Home() {
                           />
                         </label>
                       </div>
-                    </div>
-                    <div className="config-section">
+                        </div>
+                      </>
+                    )}
+                    {lightingPanel === "global" && (
+                      <>
+                        <div className="intro-copy">
+                          Adjust the scene-wide illumination and atmosphere.
+                          These settings affect every level and do not place a
+                          fixture.
+                        </div>
+                        <div className="config-section">
                       <div className="config-section-header">
                         <span>
                           <strong>Global lighting</strong>
-                          <small>Keep the entire dungeon readable</small>
+                            <small>Keep the entire dungeon readable</small>
                         </span>
                         <Sun size={16} />
+                      </div>
+                      <div className="mini-segmented full" aria-label="Global lighting presets">
+                        {GLOBAL_LIGHTING_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            onClick={() =>
+                              updateGlobalLighting(
+                                preset.values,
+                                `Apply ${preset.label.toLowerCase()} lighting`,
+                              )
+                            }
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
                       </div>
                       <div className="form-stack">
                         <label className="range-control">
@@ -3896,8 +4419,8 @@ export default function Home() {
                           </span>
                           <input
                             type="range"
-                            min="0.4"
-                            max="3"
+                            min="0.5"
+                            max="8"
                             step="0.1"
                             value={globalLighting.ambientIntensity}
                             onChange={(event) =>
@@ -3914,8 +4437,8 @@ export default function Home() {
                           </span>
                           <input
                             type="range"
-                            min="0.4"
-                            max="4"
+                            min="0.5"
+                            max="10"
                             step="0.1"
                             value={globalLighting.hemisphereIntensity}
                             onChange={(event) =>
@@ -3932,8 +4455,8 @@ export default function Home() {
                           </span>
                           <input
                             type="range"
-                            min="0.4"
-                            max="5"
+                            min="0.5"
+                            max="12"
                             step="0.1"
                             value={globalLighting.keyIntensity}
                             onChange={(event) =>
@@ -3950,12 +4473,34 @@ export default function Home() {
                           <input
                             type="range"
                             min="0.7"
-                            max="2"
+                            max="3.2"
                             step="0.05"
                             value={globalLighting.exposure}
                             onChange={(event) =>
                               updateGlobalLighting({
                                 exposure: Number(event.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label className="range-control">
+                          <span>
+                            Atmosphere haze
+                            <output>
+                              {globalLighting.fogDensity <= 0.0001
+                                ? "Off"
+                                : globalLighting.fogDensity.toFixed(3)}
+                            </output>
+                          </span>
+                          <input
+                            type="range"
+                            min="0"
+                            max="0.02"
+                            step="0.0005"
+                            value={globalLighting.fogDensity}
+                            onChange={(event) =>
+                              updateGlobalLighting({
+                                fogDensity: Number(event.target.value),
                               })
                             }
                           />
@@ -3994,13 +4539,15 @@ export default function Home() {
                           <Sun size={14} /> Reset balanced lighting
                         </button>
                       </div>
-                    </div>
+                        </div>
+                      </>
+                    )}
                   </>
                 ) : tool === "erase" ? (
                   <>
                     <div className="intro-copy">
                       Choose exactly what the brush removes. Linked connectors
-                      remain consistent across floors.
+                      remain consistent across floors; deletion applies on release.
                     </div>
                     <div className="form-stack">
                       <label>
@@ -4065,9 +4612,10 @@ export default function Home() {
           ref={contextRef}
           className="quick-menu"
           role="menu"
+          aria-label="Selected tile actions"
           style={{
             left: Math.min(contextMenu.x, window.innerWidth - 250),
-            top: Math.min(contextMenu.y, window.innerHeight - 300),
+            top: Math.min(contextMenu.y, window.innerHeight - 360),
           }}
         >
           <header>
@@ -4102,6 +4650,7 @@ export default function Home() {
                     {
                       kind: "water",
                       feature: undefined,
+                      door: undefined,
                       lightFixture: undefined,
                       light: undefined,
                       connected: true,
@@ -4136,6 +4685,24 @@ export default function Home() {
           >
             <Mountain size={14} /> Set to {paintElevation * 5} ft
           </button>
+          {selectedTiles.some((tile) => tile.lightFixture) && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                commitCurrentFloor(
+                  (floor) =>
+                    paintTiles(floor, selectedIndices, {
+                      lightFixture: undefined,
+                      light: undefined,
+                    }),
+                  "Remove selected lights",
+                );
+                setContextMenu(null);
+              }}
+            >
+              <Lightbulb size={14} /> Remove selected lights
+            </button>
+          )}
           <button
             role="menuitem"
             className="danger"
@@ -4144,7 +4711,7 @@ export default function Home() {
               setContextMenu(null);
             }}
           >
-            <Trash2 size={14} /> Clear selected tiles
+            <Trash2 size={14} /> Delete tiles and contents
           </button>
         </div>
       )}
@@ -4185,10 +4752,13 @@ export default function Home() {
               ))}
               <div><span>Top-down view</span><kbd>1</kbd></div>
               <div><span>Isometric view</span><kbd>2</kbd></div>
+              <div><span>Orbit view</span><kbd>3</kbd></div>
               <div><span>Previous / next level</span><kbd>PgUp / PgDn</kbd></div>
               <div><span>Fit level</span><kbd>Home</kbd></div>
               <div><span>Undo / redo</span><kbd>Ctrl+Z / Ctrl+Shift+Z</kbd></div>
               <div><span>Pan from any tool</span><kbd>Middle drag</kbd></div>
+              <div><span>Rotate in Orbit view</span><kbd>Alt+drag</kbd></div>
+              <div><span>Apply paint stroke</span><kbd>Release pointer</kbd></div>
             </div>
           </section>
         </div>

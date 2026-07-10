@@ -33,6 +33,7 @@ test("server-renders the DELVE 3D editor shell", async () => {
   assert.match(html, /class="dungeon-canvas dungeon-viewport-3d/);
   assert.match(html, /aria-label="Top-down camera"/);
   assert.match(html, /aria-label="Isometric camera"/);
+  assert.match(html, /aria-label="Orbit camera"/);
   assert.match(html, /Smart walls/);
   assert.doesNotMatch(html, /WebGL 3D/);
   assert.doesNotMatch(html, /PBR lighting/i);
@@ -58,6 +59,10 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /event\.button === 1/);
   assert.match(viewport, /function updateWalls/);
   assert.match(viewport, /function applyGlobalLighting/);
+  assert.match(viewport, /function createOrganicLiquidJunctionMesh/);
+  assert.match(viewport, /function createElevationWallMaterial/);
+  assert.match(viewport, /function supportsPaintStroke/);
+  assert.match(viewport, /propsRef\.current\.onPaint\(\[\.\.\.drag\.painted\]\)/);
   assert.match(viewport, /lightFixture/);
   assert.match(viewport, /edgeStyle === "organic"/);
   assert.match(viewport, /luminous-pbr-floor-atlas\.png/);
@@ -70,5 +75,8 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Create linked level/);
   assert.match(page, /Dynamic organic edges/);
   assert.match(page, /Reset balanced lighting/);
+  assert.match(page, /Atmosphere haze/);
+  assert.match(page, /Reset orbit angle/);
+  assert.match(page, /Door material/);
   assert.match(page, /Wall sconce/);
 });

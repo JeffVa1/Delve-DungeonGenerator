@@ -43,6 +43,12 @@ export interface TileLiquidConfig {
   edgeStyle: "organic" | "tile";
 }
 
+export interface TileDoorConfig {
+  style: "wood" | "iron" | "stone";
+  state: "closed" | "open" | "locked";
+  orientation: "auto" | "north-south" | "east-west";
+}
+
 export interface Tile {
   kind: TileKind;
   biome: BiomeId;
@@ -62,6 +68,7 @@ export interface Tile {
   lightFixture?: LightFeature;
   light?: TileLightConfig;
   liquid?: TileLiquidConfig;
+  door?: TileDoorConfig;
   connected: boolean;
 }
 
