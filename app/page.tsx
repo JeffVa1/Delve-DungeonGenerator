@@ -101,6 +101,7 @@ type InspectorMode = "generate" | "context" | "library" | "levels";
 type SelectionMode = "rectangle" | "room" | "connected";
 type SelectionScope = "selection" | "room" | "level" | "dungeon";
 type ElevationMode = "absolute" | "raise" | "lower";
+type AssetLibraryScope = "expansion" | "all" | "core";
 
 interface ProjectState {
   options: DungeonOptions;
@@ -923,9 +924,11 @@ export default function Home() {
   const [paintBiome, setPaintBiome] = useState<BiomeId>("crystal");
   const [paintWallBiome, setPaintWallBiome] = useState<BiomeId>("stone");
   const [paintFloorStyle, setPaintFloorStyle] =
-    useState<SurfaceStyleId>("castle-stone");
+    useState<SurfaceStyleId>("floor-dark-oak-parquet");
   const [paintWallStyle, setPaintWallStyle] =
-    useState<SurfaceStyleId>("castle-stone");
+    useState<SurfaceStyleId>("wall-red-clay-brickwork");
+  const [surfaceLibraryScope, setSurfaceLibraryScope] =
+    useState<AssetLibraryScope>("expansion");
   const [materialRandomness, setMaterialRandomness] = useState(28);
   const [paintElevation, setPaintElevation] = useState(1);
   const [overrideFloorElevation, setOverrideFloorElevation] = useState(false);
@@ -938,9 +941,11 @@ export default function Home() {
     useState<ConnectorKind>("stairs-down");
   const [connectorTarget, setConnectorTarget] = useState(1);
   const [featureSelectionKey, setFeatureSelectionKey] =
-    useState("object:crystal");
+    useState("object:amethyst-fan");
   const [featureCategory, setFeatureCategory] =
     useState<FeatureCategoryId>("crystals");
+  const [featureLibraryScope, setFeatureLibraryScope] =
+    useState<AssetLibraryScope>("expansion");
   const [featureBiome, setFeatureBiome] = useState<BiomeId>("crystal");
   const [featureHue, setFeatureHue] = useState(0);
   const [featureSaturation, setFeatureSaturation] = useState(100);
@@ -1029,8 +1034,23 @@ export default function Home() {
   const activeTool = TOOL_BY_ID[tool];
   const selectedFeatureDefinition =
     FEATURE_BY_KEY[featureSelectionKey] ?? FEATURE_DEFINITIONS[0];
-  const visibleFeatureDefinitions = FEATURE_DEFINITIONS.filter(
+  const categoryFeatureDefinitions = FEATURE_DEFINITIONS.filter(
     (feature) => feature.category === featureCategory,
+  );
+  const visibleFeatureDefinitions = categoryFeatureDefinitions.filter(
+    (feature) =>
+      featureLibraryScope === "all" ||
+      feature.collection === featureLibraryScope,
+  );
+  const applicableSurfaceStyles = SURFACE_STYLES.filter((style) =>
+    tool === "wall-biome" ? style.layer !== "floor" : style.layer !== "wall",
+  );
+  const visibleSurfaceStyles = applicableSurfaceStyles.filter((style) =>
+    surfaceLibraryScope === "all"
+      ? true
+      : surfaceLibraryScope === "expansion"
+        ? style.atlas === "expansion"
+        : style.atlas !== "expansion",
   );
   const selectedIndices = useMemo(() => Array.from(selected), [selected]);
   const selectedTiles = useMemo(
@@ -4516,12 +4536,43 @@ export default function Home() {
                           })}
                         </div>
                       </fieldset>
+                      <div className="asset-library-heading">
+                        <span>
+                          <strong>{tool === "floor-biome" ? "Floor styles" : "Wall styles"}</strong>
+                          <small>
+                            {applicableSurfaceStyles.filter((style) => style.atlas === "expansion").length} new materials
+                          </small>
+                        </span>
+                        <div className="asset-scope-tabs" aria-label="Material collection">
+                          {(["expansion", "all", "core"] as const).map((scope) => (
+                            <button
+                              key={scope}
+                              type="button"
+                              className={surfaceLibraryScope === scope ? "is-active" : ""}
+                              onClick={() => {
+                                setSurfaceLibraryScope(scope);
+                                const currentStyle = tool === "floor-biome" ? paintFloorStyle : paintWallStyle;
+                                const firstStyle = scope === "all"
+                                  ? applicableSurfaceStyles.find((style) => style.id === currentStyle) ?? applicableSurfaceStyles[0]
+                                  : applicableSurfaceStyles.find((style) =>
+                                      scope === "expansion"
+                                        ? style.atlas === "expansion"
+                                        : style.atlas !== "expansion",
+                                    );
+                                if (firstStyle) {
+                                  if (tool === "floor-biome") setPaintFloorStyle(firstStyle.id);
+                                  else setPaintWallStyle(firstStyle.id);
+                                }
+                              }}
+                              aria-pressed={surfaceLibraryScope === scope}
+                            >
+                              {scope === "expansion" ? "New" : scope === "all" ? "All" : "Core"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <div className="surface-style-grid">
-                        {SURFACE_STYLES.filter((style) =>
-                          tool === "floor-biome"
-                            ? style.layer !== "wall"
-                            : style.layer !== "floor",
-                        ).map((style) => {
+                        {visibleSurfaceStyles.map((style) => {
                           const activeStyle =
                             tool === "floor-biome"
                               ? paintFloorStyle
@@ -4559,7 +4610,10 @@ export default function Home() {
                                   } as CSSProperties
                                 }
                               />
-                              <small>{style.label}</small>
+                              <span className="surface-style-label">
+                                <small>{style.label}</small>
+                                {style.atlas === "expansion" && <em>New</em>}
+                              </span>
                             </button>
                           );
                         })}
@@ -4939,7 +4993,10 @@ export default function Home() {
                             }
                             onClick={() => {
                               const first = FEATURE_DEFINITIONS.find(
-                                (feature) => feature.category === category.id,
+                                (feature) =>
+                                  feature.category === category.id &&
+                                  (featureLibraryScope === "all" ||
+                                    feature.collection === featureLibraryScope),
                               );
                               setFeatureCategory(category.id);
                               if (first) {
@@ -4956,6 +5013,38 @@ export default function Home() {
                           </button>
                         );
                       })}
+                    </div>
+                    <div className="asset-library-heading">
+                      <span>
+                        <strong>{FEATURE_CATEGORIES.find((category) => category.id === featureCategory)?.label} assets</strong>
+                        <small>
+                          {categoryFeatureDefinitions.filter((feature) => feature.collection === "expansion").length} new models
+                        </small>
+                      </span>
+                      <div className="asset-scope-tabs" aria-label="Feature collection">
+                        {(["expansion", "all", "core"] as const).map((scope) => (
+                          <button
+                            key={scope}
+                            type="button"
+                            className={featureLibraryScope === scope ? "is-active" : ""}
+                            onClick={() => {
+                              setFeatureLibraryScope(scope);
+                              const first = categoryFeatureDefinitions.find((feature) =>
+                                scope === "all" ? true : feature.collection === scope,
+                              );
+                              if (first) {
+                                setFeatureSelectionKey(first.key);
+                                if (first.kind === "light") {
+                                  applyLightPresetValues(first.id as LightFeature);
+                                }
+                              }
+                            }}
+                            aria-pressed={featureLibraryScope === scope}
+                          >
+                            {scope === "expansion" ? "New" : scope === "all" ? "All" : "Core"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="config-section">
                       <div className="config-section-header">
@@ -4986,6 +5075,7 @@ export default function Home() {
                         return (
                           <button
                             key={feature.key}
+                            data-collection={feature.collection}
                             className={
                               featureSelectionKey === feature.key ? "is-active" : ""
                             }
@@ -4998,6 +5088,7 @@ export default function Home() {
                             aria-pressed={featureSelectionKey === feature.key}
                           >
                             <Icon size={18} />
+                            {feature.collection === "expansion" && <em className="asset-new-badge">New</em>}
                             <span>
                               <strong>{feature.label}</strong>
                               <small>{feature.description}</small>

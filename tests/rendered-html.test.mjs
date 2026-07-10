@@ -143,6 +143,13 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /brush-biome-grid/);
   assert.match(page, /surface-style-swatch is-floor/);
   assert.match(page, /surface-style-swatch is-wall/);
+  assert.match(page, /featureLibraryScope/);
+  assert.match(page, /surfaceLibraryScope/);
+  assert.match(page, /asset-scope-tabs/);
+  assert.match(page, /asset-new-badge/);
+  assert.match(page, /useState\("object:amethyst-fan"\)/);
+  assert.match(page, /useState<SurfaceStyleId>\("floor-dark-oak-parquet"\)/);
+  assert.match(page, /useState<SurfaceStyleId>\("wall-red-clay-brickwork"\)/);
   assert.match(page, /BIOME_ART_BY_ID\[biome\.id\]/);
   assert.match(page, /Select \$\{biome\.label\} biome/);
   assert.match(editorCatalog, /BIOME_ART_BY_ID/);
@@ -196,6 +203,7 @@ test("ships the complete 275-asset expansion with generated surface artwork", as
 
   try {
     const expansion = await server.ssrLoadModule("/lib/asset-expansion.ts");
+    const catalog = await server.ssrLoadModule("/lib/editor-catalog.ts");
     const categoryCounts = Object.groupBy(
       expansion.EXPANSION_OBJECT_ASSETS,
       (asset) => asset.category,
@@ -204,6 +212,14 @@ test("ships the complete 275-asset expansion with generated surface artwork", as
     assert.equal(expansion.EXPANSION_LIGHT_ASSETS.length, 25);
     assert.equal(expansion.EXPANSION_MODEL_ASSETS.length, 225);
     assert.equal(expansion.EXPANSION_SURFACE_ASSETS.length, 50);
+    assert.equal(
+      catalog.FEATURE_DEFINITIONS.filter((asset) => asset.collection === "expansion").length,
+      225,
+    );
+    assert.equal(
+      catalog.SURFACE_STYLES.filter((style) => style.atlas === "expansion").length,
+      50,
+    );
     for (const category of [
       "furniture",
       "treasure",

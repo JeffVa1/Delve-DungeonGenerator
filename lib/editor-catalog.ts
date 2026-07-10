@@ -26,6 +26,7 @@ export interface FeatureDefinition {
   id: FeatureId | LightFeature;
   kind: "object" | "light";
   category: FeatureCategoryId;
+  collection: "core" | "expansion";
   label: string;
   description: string;
 }
@@ -55,6 +56,7 @@ const objects = (
     id,
     kind: "object",
     category,
+    collection: "core",
     label,
     description,
   }));
@@ -67,6 +69,7 @@ const lights = (
     id,
     kind: "light",
     category: "lighting",
+    collection: "core",
     label,
     description,
   }));
@@ -143,6 +146,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     id: asset.id,
     kind: "object" as const,
     category: asset.category,
+    collection: "expansion" as const,
     label: asset.label,
     description: asset.description,
   })),
@@ -151,6 +155,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     id: asset.id,
     kind: "light" as const,
     category: "lighting" as const,
+    collection: "expansion" as const,
     label: asset.label,
     description: asset.description,
   })),
