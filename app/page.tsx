@@ -81,6 +81,7 @@ import type {
   SurfaceStyleId,
 } from "@/lib/dungeon";
 import {
+  BIOME_ART_BY_ID,
   BIOME_STYLE_POOLS,
   FEATURE_CATEGORIES,
   FEATURE_DEFINITIONS,
@@ -428,19 +429,6 @@ const LIGHTING_OPTIONS: Array<{
 const BIOME_BY_ID = Object.fromEntries(
   BIOMES.map((biome) => [biome.id, biome]),
 ) as Record<BiomeId, (typeof BIOMES)[number]>;
-
-const BIOME_ART_BY_ID: Record<BiomeId, string> = {
-  stone: "/assets/biomes/moonlit-stone.jpg",
-  cavern: "/assets/biomes/deep-cavern.jpg",
-  moss: "/assets/biomes/verdant-ruin.jpg",
-  crystal: "/assets/biomes/crystal-grotto.jpg",
-  lava: "/assets/biomes/ember-rift.jpg",
-  swamp: "/assets/biomes/sunken-mire.jpg",
-  ice: "/assets/biomes/glacial-vault.jpg",
-  keep: "/assets/biomes/old-keep.jpg",
-  fey: "/assets/biomes/feylight-warren.jpg",
-  blight: "/assets/biomes/crimson-blight.jpg",
-};
 
 const TOOL_BY_ID = Object.fromEntries(
   TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool.id, tool])),
@@ -3391,13 +3379,15 @@ export default function Home() {
                               updateOptions({ primaryBiome: biome.id })
                             }
                             aria-pressed={generatorDraft.primaryBiome === biome.id}
-                            aria-label={biome.label}
+                            aria-label={`Select ${biome.label} biome`}
                           >
                             <Image
                               src={BIOME_ART_BY_ID[biome.id]}
                               alt=""
                               width={320}
                               height={320}
+                              sizes="(max-width: 520px) 42vw, 144px"
+                              draggable={false}
                               unoptimized
                             />
                             <span>{biome.label}</span>

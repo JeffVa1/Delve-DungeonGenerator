@@ -170,3 +170,21 @@ export const BIOME_STYLE_POOLS: Record<BiomeId, readonly SurfaceStyleId[]> = {
   fey: ["star-mosaic", "mushroom-stone", "marble", "carved-tile"],
   blight: ["crimson-organic", "bone-stone", "bloodstone", "slate"],
 };
+
+/**
+ * Editor-only artwork for biome pickers. Keeping public asset paths beside the
+ * other presentation catalogs prevents the dungeon-generation model from
+ * depending on UI assets while retaining exhaustive BiomeId coverage.
+ */
+export const BIOME_ART_BY_ID = {
+  stone: "/assets/biomes/moonlit-stone.jpg",
+  cavern: "/assets/biomes/deep-cavern.jpg",
+  moss: "/assets/biomes/verdant-ruin.jpg",
+  crystal: "/assets/biomes/crystal-grotto.jpg",
+  lava: "/assets/biomes/ember-rift.jpg",
+  swamp: "/assets/biomes/sunken-mire.jpg",
+  ice: "/assets/biomes/glacial-vault.jpg",
+  keep: "/assets/biomes/old-keep.jpg",
+  fey: "/assets/biomes/feylight-warren.jpg",
+  blight: "/assets/biomes/crimson-blight.jpg",
+} as const satisfies Record<BiomeId, `/assets/biomes/${string}.jpg`>;

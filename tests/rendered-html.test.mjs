@@ -43,23 +43,36 @@ test("server-renders the DELVE 3D editor shell", async () => {
 });
 
 test("ships the renderer, editing workflows, and generated art", async () => {
-  const [viewport, page, floorAtlas, wallAtlas, keepBiome, feyBiome, blightBiome, socialCard] = await Promise.all([
+  const biomeArtFiles = [
+    "moonlit-stone.jpg",
+    "deep-cavern.jpg",
+    "verdant-ruin.jpg",
+    "crystal-grotto.jpg",
+    "ember-rift.jpg",
+    "sunken-mire.jpg",
+    "glacial-vault.jpg",
+    "old-keep.jpg",
+    "feylight-warren.jpg",
+    "crimson-blight.jpg",
+  ];
+  const [viewport, page, editorCatalog, floorAtlas, wallAtlas, socialCard, biomeArt] = await Promise.all([
     readFile(new URL("../components/DungeonViewport3D.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../lib/editor-catalog.ts", import.meta.url), "utf8"),
     access(new URL("../public/assets/delve-floor-material-variants.png", import.meta.url)),
     access(new URL("../public/assets/delve-wall-material-variants.png", import.meta.url)),
-    access(new URL("../public/assets/biomes/old-keep.jpg", import.meta.url)),
-    access(new URL("../public/assets/biomes/feylight-warren.jpg", import.meta.url)),
-    access(new URL("../public/assets/biomes/crimson-blight.jpg", import.meta.url)),
     access(new URL("../public/og.png", import.meta.url)),
+    Promise.all(
+      biomeArtFiles.map((file) =>
+        access(new URL(`../public/assets/biomes/${file}`, import.meta.url)),
+      ),
+    ),
   ]);
 
   assert.equal(floorAtlas, undefined);
   assert.equal(wallAtlas, undefined);
-  assert.equal(keepBiome, undefined);
-  assert.equal(feyBiome, undefined);
-  assert.equal(blightBiome, undefined);
   assert.equal(socialCard, undefined);
+  assert.deepEqual(biomeArt, biomeArtFiles.map(() => undefined));
   assert.match(viewport, /new THREE\.WebGLRenderer/);
   assert.match(viewport, /preserveDrawingBuffer:\s*true/);
   assert.match(viewport, /event\.button === 1/);
@@ -98,4 +111,8 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Style randomization/);
   assert.match(page, /Selected feature appearance/);
   assert.match(page, /Biome variation/);
+  assert.match(page, /BIOME_ART_BY_ID\[biome\.id\]/);
+  assert.match(page, /Select \$\{biome\.label\} biome/);
+  assert.match(editorCatalog, /BIOME_ART_BY_ID/);
+  assert.match(editorCatalog, /satisfies Record<BiomeId/);
 });
