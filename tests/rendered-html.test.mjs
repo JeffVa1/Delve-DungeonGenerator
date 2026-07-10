@@ -55,9 +55,10 @@ test("ships the renderer, editing workflows, and generated art", async () => {
     "feylight-warren.jpg",
     "crimson-blight.jpg",
   ];
-  const [viewport, page, editorCatalog, floorAtlas, wallAtlas, socialCard, biomeArt] = await Promise.all([
+  const [viewport, page, dungeonModel, editorCatalog, floorAtlas, wallAtlas, socialCard, biomeArt] = await Promise.all([
     readFile(new URL("../components/DungeonViewport3D.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../lib/dungeon.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/editor-catalog.ts", import.meta.url), "utf8"),
     access(new URL("../public/assets/delve-floor-material-variants.png", import.meta.url)),
     access(new URL("../public/assets/delve-wall-material-variants.png", import.meta.url)),
@@ -80,6 +81,31 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /function applyGlobalLighting/);
   assert.match(viewport, /function createOrganicLiquidJunctionMesh/);
   assert.match(viewport, /function createElevationWallMaterial/);
+  assert.match(viewport, /function createLiquidSideTexture/);
+  assert.match(viewport, /state\.floorAtlas/);
+  assert.match(viewport, /tile\.floorStyle/);
+  assert.match(viewport, /FEATURE_MODEL_STANDARD/);
+  assert.match(viewport, /version:\s*2/);
+  assert.match(viewport, /type FeatureColorRole = "biome" \| "accent" \| "fixed"/);
+  assert.match(viewport, /function createFeatureBoxGeometry/);
+  assert.match(viewport, /featureColorRole/);
+  assert.match(viewport, /colorRole === "biome"/);
+  assert.match(viewport, /colorRole === "accent"/);
+  for (const typeName of ["FeatureId", "ConnectorKind", "LightFeature"]) {
+    const typeBlock = dungeonModel.match(
+      new RegExp(`export type ${typeName} =([\\s\\S]*?);`),
+    );
+    assert.ok(typeBlock, `${typeName} should remain declared as a string union`);
+    const modelIds = [...typeBlock[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    for (const modelId of modelIds) {
+      assert.match(
+        viewport,
+        new RegExp(`feature === "${modelId}"`),
+        `${modelId} should have an explicit procedural model branch`,
+      );
+    }
+  }
+  assert.match(viewport, /feature === "door"/);
   assert.match(viewport, /function supportsPaintStroke/);
   assert.match(viewport, /propsRef\.current\.onPaint\(\[\.\.\.drag\.painted\],\s*\{/);
   assert.match(viewport, /kind:\s*"boundary"\s*\|\s*"elevation"/);
@@ -111,6 +137,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Style randomization/);
   assert.match(page, /Selected feature appearance/);
   assert.match(page, /Biome variation/);
+  assert.match(page, /brush-biome-grid/);
+  assert.match(page, /surface-style-swatch is-floor/);
+  assert.match(page, /surface-style-swatch is-wall/);
   assert.match(page, /BIOME_ART_BY_ID\[biome\.id\]/);
   assert.match(page, /Select \$\{biome\.label\} biome/);
   assert.match(editorCatalog, /BIOME_ART_BY_ID/);

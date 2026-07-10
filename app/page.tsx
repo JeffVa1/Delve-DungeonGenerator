@@ -4456,30 +4456,46 @@ export default function Home() {
                         : "Repaint only wall and elevation faces. Floor surfaces and placed objects remain unchanged."}
                     </div>
                     <div className="form-stack">
-                      <label>
-                        <span>Biome tint</span>
-                        <select
-                          value={
-                            tool === "floor-biome" ? paintBiome : paintWallBiome
-                          }
-                          onChange={(event) => {
-                            const biome = event.target.value as BiomeId;
-                            if (tool === "floor-biome") {
-                              setPaintBiome(biome);
-                              setPaintFloorStyle(BIOME_STYLE_POOLS[biome][0]);
-                            } else {
-                              setPaintWallBiome(biome);
-                              setPaintWallStyle(BIOME_STYLE_POOLS[biome][0]);
-                            }
-                          }}
-                        >
-                          {BIOMES.map((biome) => (
-                            <option key={biome.id} value={biome.id}>
-                              {biome.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      <fieldset className="brush-biome-fieldset">
+                        <legend>Biome tint</legend>
+                        <div className="brush-biome-grid">
+                          {BIOMES.map((biome) => {
+                            const activeBiome =
+                              tool === "floor-biome" ? paintBiome : paintWallBiome;
+                            return (
+                              <button
+                                key={biome.id}
+                                type="button"
+                                className={activeBiome === biome.id ? "is-active" : ""}
+                                style={{ "--biome": biome.color } as CSSProperties}
+                                onClick={() => {
+                                  if (tool === "floor-biome") {
+                                    setPaintBiome(biome.id);
+                                    setPaintFloorStyle(BIOME_STYLE_POOLS[biome.id][0]);
+                                  } else {
+                                    setPaintWallBiome(biome.id);
+                                    setPaintWallStyle(BIOME_STYLE_POOLS[biome.id][0]);
+                                  }
+                                }}
+                                aria-pressed={activeBiome === biome.id}
+                                aria-label={`Use ${biome.label} for the ${tool === "floor-biome" ? "floor" : "wall"} brush`}
+                              >
+                                <Image
+                                  src={BIOME_ART_BY_ID[biome.id]}
+                                  alt=""
+                                  width={320}
+                                  height={320}
+                                  sizes="86px"
+                                  draggable={false}
+                                  unoptimized
+                                />
+                                <span>{biome.label}</span>
+                                <i aria-hidden="true" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
                       <div className="surface-style-grid">
                         {SURFACE_STYLES.map((style) => {
                           const activeStyle =
@@ -4489,6 +4505,7 @@ export default function Home() {
                           return (
                             <button
                               key={style.id}
+                              type="button"
                               className={activeStyle === style.id ? "is-active" : ""}
                               onClick={() =>
                                 tool === "floor-biome"
@@ -4496,6 +4513,7 @@ export default function Home() {
                                   : setPaintWallStyle(style.id)
                               }
                               aria-pressed={activeStyle === style.id}
+                              aria-label={`Use ${style.label} for the ${tool === "floor-biome" ? "floor" : "wall"} brush`}
                             >
                               <span
                                 className={

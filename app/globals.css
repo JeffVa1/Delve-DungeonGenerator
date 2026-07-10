@@ -2327,10 +2327,97 @@ input[type="checkbox"]:checked::after {
   gap: 6px;
 }
 
+.brush-biome-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.brush-biome-fieldset legend {
+  margin-bottom: 7px;
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.brush-biome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.brush-biome-grid button {
+  position: relative;
+  min-width: 0;
+  height: 64px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-1);
+  isolation: isolate;
+}
+
+.brush-biome-grid button::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(180deg, transparent 28%, rgba(3, 8, 11, 0.92) 100%);
+  content: "";
+}
+
+.brush-biome-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: filter 160ms ease, transform 160ms ease;
+}
+
+.brush-biome-grid button > span {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  left: 7px;
+  z-index: 2;
+  overflow: hidden;
+  color: #f5f8f8;
+  font-size: 8px;
+  font-weight: 750;
+  line-height: 1.2;
+  text-align: left;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px #000;
+  white-space: nowrap;
+}
+
+.brush-biome-grid button > i {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  border-radius: 50%;
+  background: var(--biome);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+}
+
+.brush-biome-grid button:hover img {
+  filter: brightness(1.08) saturate(1.12);
+  transform: scale(1.04);
+}
+
+.brush-biome-grid button.is-active {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan), 0 0 12px rgba(77, 224, 210, 0.22);
+}
+
 .surface-style-grid button {
   display: grid;
   min-width: 0;
-  grid-template-columns: 42px minmax(0, 1fr);
+  grid-template-columns: 54px minmax(0, 1fr);
   align-items: center;
   gap: 7px;
   padding: 5px;
@@ -2350,14 +2437,14 @@ input[type="checkbox"]:checked::after {
 
 .surface-style-grid small {
   overflow: hidden;
-  font-size: 7px;
+  font-size: 8px;
   line-height: 1.3;
   text-overflow: ellipsis;
 }
 
 .surface-style-swatch {
-  width: 42px;
-  height: 34px;
+  width: 54px;
+  height: 42px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 4px;
   background-image: url("/assets/delve-floor-material-variants.png");

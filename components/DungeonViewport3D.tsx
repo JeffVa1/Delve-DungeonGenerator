@@ -120,6 +120,21 @@ const CAMERA_DISTANCE = 68;
 const MAX_FEATURE_LIGHTS = 24;
 const POINT_LIGHT_SCALE = 26;
 
+/**
+ * Shared production standard for every procedural prop and structure. New
+ * models should use the geometry helpers and semantic material roles below so
+ * they inherit bevels, readable color contrast, biome tinting, and variation.
+ */
+const FEATURE_MODEL_STANDARD = {
+  version: 2,
+  boxBevel: 0.022,
+  biomeTint: 0.3,
+  accentTint: 0.07,
+  minimumRadialSegments: 10,
+} as const;
+
+type FeatureColorRole = "biome" | "accent" | "fixed";
+
 const DEFAULT_GLOBAL_LIGHTING = {
   ambientIntensity: 2.35,
   hemisphereIntensity: 4.4,
@@ -1462,16 +1477,16 @@ function buildWalls(
   const stepMaterialFor = (tile: Tile) => {
     const key = [
       tile.kind,
-      tile.wallBiome ?? tile.biome,
-      tile.wallStyle ?? "biome-default",
-      (tile.wallVariant ?? 0) % 4,
+      tile.biome,
+      tile.floorStyle ?? "biome-default",
+      (tile.floorVariant ?? 0) % 4,
       tile.liquid?.color ?? "default",
       tile.liquid?.opacity ?? "default",
       tile.liquid?.roughness ?? "default",
     ].join(":");
     const current = stepMaterials.get(key);
     if (current) return current;
-    const material = createElevationWallMaterial(state.wallAtlas, tile, styles);
+    const material = createElevationWallMaterial(state.floorAtlas, tile, styles);
     stepMaterials.set(key, material);
     ownedMaterials.push(material);
     return material;
@@ -1916,13 +1931,19 @@ function createWallMaterial(
 }
 
 function createElevationWallMaterial(
-  atlas: THREE.Texture,
+  floorAtlas: THREE.Texture,
   tile: Tile,
   styles: ReadonlySet<string>,
 ) {
   if (tile.kind === "water") {
+    const color = safeColor(tile.liquid?.color, 0x5ccbd6);
+    const map = createLiquidSideTexture("water", color);
     return new THREE.MeshPhysicalMaterial({
-      color: safeColor(tile.liquid?.color, 0x5ccbd6),
+      color: 0xffffff,
+      map,
+      emissive: color.clone().multiplyScalar(0.22),
+      emissiveMap: map,
+      emissiveIntensity: 0.48,
       transparent: true,
       opacity: clamp(tile.liquid?.opacity ?? 0.8, 0.35, 0.92),
       roughness: clamp(tile.liquid?.roughness ?? 0.2, 0.04, 1),
@@ -1934,21 +1955,54 @@ function createElevationWallMaterial(
   }
   if (tile.kind === "lava") {
     const color = safeColor(tile.liquid?.color, 0xff642e);
+    const map = createLiquidSideTexture("lava", color);
     return new THREE.MeshStandardMaterial({
-      color,
+      color: 0xffffff,
+      map,
       emissive: color.clone().multiplyScalar(0.82),
+      emissiveMap: map,
       emissiveIntensity: 1.55,
       roughness: clamp(tile.liquid?.roughness ?? 0.48, 0.04, 1),
       metalness: 0.04,
     });
   }
   return createWallMaterial(
-    atlas,
-    tile.wallBiome ?? tile.biome,
+    floorAtlas,
+    tile.biome,
     styles,
-    tile.wallStyle,
-    (tile.wallVariant ?? 0) % 4,
+    tile.floorStyle,
+    (tile.floorVariant ?? 0) % 4,
   );
+}
+
+function createLiquidSideTexture(kind: "water" | "lava", color: THREE.Color) {
+  const width = 48;
+  const height = 64;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const wave =
+        Math.sin(x * 0.34 + y * 0.08) * 0.16 +
+        Math.sin(x * 0.12 - y * 0.31) * 0.1 +
+        Math.sin(y * (kind === "water" ? 0.78 : 0.43)) * 0.08;
+      const vein = kind === "lava" ? Math.pow(Math.max(0, Math.sin(x * 0.42 + y * 0.16)), 8) : 0;
+      const brightness = clamp(0.72 + wave + vein * 0.58, 0.34, 1.35);
+      const offset = (y * width + x) * 4;
+      data[offset] = Math.round(clamp(color.r * brightness, 0, 1) * 255);
+      data[offset + 1] = Math.round(clamp(color.g * brightness, 0, 1) * 255);
+      data[offset + 2] = Math.round(clamp(color.b * brightness, 0, 1) * 255);
+      data[offset + 3] = 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1, 1.4);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function atlasSlice(atlas: THREE.Texture, cell: number, colorTexture: boolean) {
@@ -1965,36 +2019,32 @@ function atlasSlice(atlas: THREE.Texture, cell: number, colorTexture: boolean) {
 }
 
 function createFeatureMaterials() {
+  const tagged = <T extends THREE.MeshStandardMaterial>(
+    material: T,
+    colorRole: FeatureColorRole,
+  ) => {
+    material.userData.featureColorRole = colorRole;
+    return material;
+  };
   const standard = (
     color: THREE.ColorRepresentation,
     roughness = 0.7,
     metalness = 0.05,
-  ) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    colorRole: FeatureColorRole = "fixed",
+  ) => tagged(new THREE.MeshStandardMaterial({ color, roughness, metalness }), colorRole);
   const glow = (color: THREE.ColorRepresentation, intensity = 2.3) =>
-    new THREE.MeshStandardMaterial({
-      color,
-      emissive: color,
-      emissiveIntensity: intensity,
-      roughness: 0.28,
-      metalness: 0.08,
-    });
-  return {
-    stone: standard(0x7f8997, 0.92),
-    darkStone: standard(0x252c35, 0.98),
-    paleStone: standard(0xb1bbc5, 0.86),
-    wood: standard(0x70452d, 0.86),
-    darkWood: standard(0x3e261e, 0.92),
-    metal: standard(0x8f9ba4, 0.36, 0.74),
-    gold: standard(0xd1a341, 0.34, 0.68),
-    bone: standard(0xc9bea4, 0.84),
-    blood: standard(0x721523, 0.34, 0.02),
-    cloth: standard(0x59314f, 0.9),
-    green: standard(0x50744d, 0.88),
-    black: standard(0x020305, 1),
-    cyanGlow: glow(0x55e8e2, 2.45),
-    violetGlow: glow(0x9c6cff, 2.7),
-    emberGlow: glow(0xff522a, 3.15),
-    water: new THREE.MeshPhysicalMaterial({
+    tagged(
+      new THREE.MeshStandardMaterial({
+        color,
+        emissive: color,
+        emissiveIntensity: intensity,
+        roughness: 0.28,
+        metalness: 0.08,
+      }),
+      "fixed",
+    );
+  const water = tagged(
+    new THREE.MeshPhysicalMaterial({
       color: 0x48cbd9,
       emissive: 0x0a6674,
       emissiveIntensity: 0.7,
@@ -2004,7 +2054,80 @@ function createFeatureMaterials() {
       transmission: 0.2,
       clearcoat: 1,
     }),
+    "fixed",
+  );
+  const glass = tagged(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x72b6c8,
+      transparent: true,
+      opacity: 0.52,
+      roughness: 0.12,
+      metalness: 0.04,
+      transmission: 0.22,
+      clearcoat: 0.9,
+    }),
+    "fixed",
+  );
+  return {
+    stone: standard(0x74869a, 0.9, 0.03, "biome"),
+    darkStone: standard(0x253344, 0.96, 0.04, "biome"),
+    paleStone: standard(0x9faec2, 0.82, 0.03, "biome"),
+    wood: standard(0x8b542f, 0.82, 0.02, "accent"),
+    darkWood: standard(0x482719, 0.9, 0.02, "accent"),
+    metal: standard(0x71899a, 0.31, 0.78),
+    bronze: standard(0xa86b35, 0.42, 0.66),
+    rust: standard(0x7d3d27, 0.78, 0.34),
+    gold: standard(0xe0aa32, 0.3, 0.72),
+    bone: standard(0xd1bf91, 0.8, 0.01),
+    blood: standard(0x8f1025, 0.3, 0.01),
+    cloth: standard(0x6c355c, 0.88, 0.01, "accent"),
+    redCloth: standard(0x8b3044, 0.86, 0.01),
+    blueCloth: standard(0x315b82, 0.86, 0.01),
+    leather: standard(0x6c3b22, 0.86, 0.01),
+    paper: standard(0xc8ad73, 0.92, 0.01),
+    linen: standard(0xd1bea0, 0.92, 0.01),
+    ceramic: standard(0x3f7e88, 0.58, 0.02),
+    green: standard(0x3f7b43, 0.86, 0.01),
+    acid: standard(0x79cf42, 0.34, 0.02),
+    black: standard(0x05080d, 0.98, 0.01),
+    cyanGlow: glow(0x55e8e2, 2.45),
+    violetGlow: glow(0x9c6cff, 2.7),
+    emberGlow: glow(0xff522a, 3.15),
+    water,
+    glass,
   };
+}
+
+function createFeatureBoxGeometry(size: [number, number, number]) {
+  const [width, height, depth] = size;
+  const bevel = Math.min(
+    FEATURE_MODEL_STANDARD.boxBevel,
+    Math.min(width, height, depth) * 0.18,
+  );
+  const halfWidth = Math.max(bevel, width / 2 - bevel);
+  const halfHeight = Math.max(bevel, height / 2 - bevel);
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfWidth + bevel, -halfHeight);
+  shape.lineTo(halfWidth - bevel, -halfHeight);
+  shape.lineTo(halfWidth, -halfHeight + bevel);
+  shape.lineTo(halfWidth, halfHeight - bevel);
+  shape.lineTo(halfWidth - bevel, halfHeight);
+  shape.lineTo(-halfWidth + bevel, halfHeight);
+  shape.lineTo(-halfWidth, halfHeight - bevel);
+  shape.lineTo(-halfWidth, -halfHeight + bevel);
+  shape.closePath();
+  const result = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.002, depth - bevel * 2),
+    steps: 1,
+    bevelEnabled: true,
+    bevelSegments: 1,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    curveSegments: 2,
+  });
+  result.center();
+  result.computeVertexNormals();
+  return result;
 }
 
 function createFeatureModel(
@@ -2049,14 +2172,18 @@ function createFeatureModel(
     material: THREE.Material,
     position: [number, number, number],
     rotation: [number, number, number] = [0, 0, 0],
-  ) =>
-    mesh(
-      `box:${key}`,
-      () => new THREE.BoxGeometry(...size),
+  ) => {
+    const geometryKey = `feature-box:${size.map((value) => value.toFixed(3)).join(":")}`;
+    const object = mesh(
+      geometryKey,
+      () => createFeatureBoxGeometry(size),
       material,
       position,
       rotation,
     );
+    object.name = key;
+    return object;
+  };
 
   if (feature === "stairs-up" || feature === "stairs-down") {
     for (let step = 0; step < 5; step += 1) {
@@ -2068,8 +2195,13 @@ function createFeatureModel(
         [0, 0.035 + visualStep * 0.0275, -0.32 + step * 0.16],
       );
     }
-    box("stair-rail", [0.06, 0.26, 0.78], m.metal, [-0.4, 0.16, 0]);
-    box("stair-rail", [0.06, 0.26, 0.78], m.metal, [0.4, 0.16, 0]);
+    for (const x of [-0.4, 0.4]) {
+      box("stair-stringer", [0.055, 0.1, 0.84], m.darkStone, [x, 0.09, 0]);
+      for (const z of [-0.32, 0, 0.32]) {
+        mesh("stair-post", () => new THREE.CylinderGeometry(0.026, 0.032, 0.32, 10), m.bronze, [x, 0.24, z]);
+      }
+      mesh("stair-handrail", () => new THREE.CylinderGeometry(0.025, 0.025, 0.84, 10), m.bronze, [x, 0.4, 0], [Math.PI / 2, 0, 0]);
+    }
   } else if (feature === "ladder") {
     for (const x of [-0.22, 0.22]) {
       mesh(
@@ -2089,6 +2221,10 @@ function createFeatureModel(
         [0, 0, Math.PI / 2],
       );
     }
+    box("ladder-foot", [0.58, 0.07, 0.1], m.darkWood, [0, 0.07, 0.18]);
+    for (const x of [-0.22, 0.22]) {
+      mesh("ladder-hook", () => new THREE.TorusGeometry(0.085, 0.022, 8, 18, Math.PI), m.bronze, [x, 0.83, 0.16], [0, 0, Math.PI / 2]);
+    }
   } else if (feature === "hole") {
     mesh(
       "hole-disc",
@@ -2103,6 +2239,10 @@ function createFeatureModel(
       [0, 0.05, 0],
       [Math.PI / 2, 0, 0],
     );
+    for (let rock = 0; rock < 7; rock += 1) {
+      const angle = (rock / 7) * Math.PI * 2;
+      mesh(`hole-rubble-${rock % 2}`, () => new THREE.DodecahedronGeometry(0.075 + (rock % 2) * 0.018, 0), rock % 2 ? m.stone : m.darkStone, [Math.sin(angle) * 0.37, 0.07, Math.cos(angle) * 0.37], [rock * 0.2, angle, 0]);
+    }
   } else if (feature === "portal") {
     box("portal-base", [0.24, 0.15, 0.24], m.stone, [-0.31, 0.075, 0]);
     box("portal-base", [0.24, 0.15, 0.24], m.stone, [0.31, 0.075, 0]);
@@ -2126,6 +2266,10 @@ function createFeatureModel(
       [1, 1, 0.15],
     );
     (ring.material as THREE.MeshStandardMaterial).transparent = false;
+    for (let rune = 0; rune < 6; rune += 1) {
+      const angle = (rune / 6) * Math.PI * 2;
+      mesh("portal-rune", () => new THREE.OctahedronGeometry(0.055, 0), rune % 2 ? m.cyanGlow : m.violetGlow, [Math.sin(angle) * 0.39, 0.48 + Math.cos(angle) * 0.39, -0.015]);
+    }
     context.animations.push({
       object: ring,
       kind: "portal",
@@ -2134,6 +2278,8 @@ function createFeatureModel(
     });
     group.userData.glow = { color: 0x9b69ff, intensity: 2.4, distance: 5.5 };
   } else if (feature === "arch") {
+    box("arch-foot", [0.25, 0.1, 0.26], m.darkStone, [-0.3, 0.05, 0]);
+    box("arch-foot", [0.25, 0.1, 0.26], m.darkStone, [0.3, 0.05, 0]);
     box("arch-pillar", [0.16, 0.52, 0.18], m.stone, [-0.3, 0.26, 0]);
     box("arch-pillar", [0.16, 0.52, 0.18], m.stone, [0.3, 0.26, 0]);
     mesh(
@@ -2142,6 +2288,7 @@ function createFeatureModel(
       m.stone,
       [0, 0.52, 0],
     );
+    mesh("arch-keystone", () => new THREE.DodecahedronGeometry(0.11, 0), m.paleStone, [0, 0.82, 0], [0, 0, Math.PI / 4], [0.9, 1.2, 0.8]);
   } else if (feature === "door") {
     box("door-frame-side", [0.13, 0.7, 0.13], m.stone, [-0.32, 0.35, 0]);
     box("door-frame-side", [0.13, 0.7, 0.13], m.stone, [0.32, 0.35, 0]);
@@ -2150,6 +2297,10 @@ function createFeatureModel(
     for (const x of [-0.2, 0, 0.2]) {
       box("door-band", [0.035, 0.58, 0.095], m.metal, [x, 0.31, 0]);
     }
+    for (const y of [0.18, 0.48]) {
+      box("door-hinge", [0.13, 0.055, 0.13], m.bronze, [-0.25, y, -0.055]);
+    }
+    box("door-crossbar", [0.46, 0.055, 0.105], m.darkWood, [0, 0.42, -0.055]);
     mesh(
       "door-knob",
       () => new THREE.SphereGeometry(0.045, 10, 8),
@@ -2158,13 +2309,16 @@ function createFeatureModel(
     );
   } else if (feature === "stone-table") {
     box("table-top", [0.78, 0.12, 0.56], m.stone, [0, 0.48, 0]);
+    box("table-apron", [0.66, 0.13, 0.42], m.darkStone, [0, 0.39, 0]);
     for (const [x, z] of [[-0.28, -0.18], [0.28, -0.18], [-0.28, 0.18], [0.28, 0.18]] as const) {
       box("table-leg", [0.1, 0.46, 0.1], m.darkStone, [x, 0.23, z]);
     }
+    mesh("table-inlay", () => new THREE.TorusGeometry(0.15, 0.018, 8, 24), m.bronze, [0, 0.55, 0], [Math.PI / 2, 0, 0]);
   } else if (feature === "wooden-bench") {
     box("bench-seat", [0.78, 0.1, 0.28], m.wood, [0, 0.34, 0]);
     box("bench-back", [0.78, 0.38, 0.08], m.darkWood, [0, 0.5, 0.14], [-0.12, 0, 0]);
     for (const x of [-0.29, 0.29]) box("bench-leg", [0.09, 0.34, 0.2], m.wood, [x, 0.17, 0]);
+    box("bench-brace", [0.62, 0.06, 0.06], m.bronze, [0, 0.18, 0]);
   } else if (feature === "throne") {
     box("throne-seat", [0.48, 0.16, 0.45], m.darkStone, [0, 0.3, 0]);
     box("throne-back", [0.56, 0.76, 0.14], m.stone, [0, 0.6, 0.18]);
@@ -2172,37 +2326,49 @@ function createFeatureModel(
       box("throne-arm", [0.14, 0.36, 0.42], m.gold, [x, 0.4, 0]);
       mesh("throne-finial", () => new THREE.SphereGeometry(0.09, 10, 8), m.gold, [x, 0.88, 0.18]);
     }
+    box("throne-cushion", [0.4, 0.1, 0.34], m.redCloth, [0, 0.42, -0.02]);
+    mesh("throne-crest", () => new THREE.ConeGeometry(0.18, 0.28, 5), m.gold, [0, 1.02, 0.18], [0, 0, Math.PI]);
   } else if (feature === "bookcase") {
     box("bookcase-frame", [0.72, 0.86, 0.18], m.darkWood, [0, 0.43, 0.2]);
     for (const y of [0.18, 0.43, 0.68]) {
       box("bookcase-shelf", [0.68, 0.055, 0.25], m.wood, [0, y, 0.12]);
       for (let book = -2; book <= 2; book += 1) {
-        box("book", [0.07, 0.16 + ((book + 3) % 2) * 0.04, 0.08], book % 2 ? m.cloth : m.paleStone, [book * 0.11, y + 0.11, 0.04]);
+        const bookMaterials = [m.redCloth, m.blueCloth, m.green, m.leather, m.paper];
+        box("book", [0.07, 0.16 + ((book + 3) % 2) * 0.04, 0.08], bookMaterials[book + 2], [book * 0.11, y + 0.11, 0.04]);
       }
     }
+    for (const x of [-0.33, 0.33]) box("bookcase-trim", [0.045, 0.9, 0.25], m.bronze, [x, 0.45, 0.1]);
   } else if (feature === "cot") {
     box("cot-frame", [0.52, 0.16, 0.84], m.wood, [0, 0.14, 0]);
-    box("cot-mattress", [0.46, 0.12, 0.76], m.cloth, [0, 0.25, 0]);
-    box("cot-pillow", [0.34, 0.09, 0.2], m.paleStone, [0, 0.35, 0.26]);
+    box("cot-mattress", [0.46, 0.12, 0.76], m.blueCloth, [0, 0.25, 0]);
+    box("cot-blanket", [0.45, 0.07, 0.34], m.redCloth, [0, 0.34, -0.18]);
+    box("cot-pillow", [0.34, 0.09, 0.2], m.linen, [0, 0.35, 0.26]);
+    for (const [x, z] of [[-0.22, -0.36], [0.22, -0.36], [-0.22, 0.36], [0.22, 0.36]] as const) box("cot-leg", [0.055, 0.24, 0.055], m.darkWood, [x, 0.12, z]);
   } else if (feature === "coin-pile") {
     for (let coin = 0; coin < 13; coin += 1) {
       const angle = coin * 2.4;
       mesh("coin", () => new THREE.CylinderGeometry(0.065, 0.065, 0.018, 12), m.gold, [Math.sin(angle) * 0.27, 0.03 + (coin % 3) * 0.022, Math.cos(angle) * 0.24], [Math.PI / 2, 0, angle]);
     }
+    mesh("coin-gem", () => new THREE.OctahedronGeometry(0.075), m.violetGlow, [0.07, 0.12, -0.04], [0.2, 0.4, 0]);
   } else if (feature === "weapon-rack") {
     box("weapon-rack", [0.72, 0.64, 0.12], m.wood, [0, 0.38, 0.2]);
+    box("weapon-rack-bar", [0.78, 0.07, 0.18], m.bronze, [0, 0.54, 0.12]);
     for (const x of [-0.23, 0, 0.23]) {
       mesh("weapon-blade", () => new THREE.BoxGeometry(0.045, 0.55, 0.035), m.metal, [x, 0.46, 0.08], [0, 0, x]);
-      box("weapon-grip", [0.1, 0.06, 0.05], m.gold, [x, 0.2, 0.06]);
+      mesh("weapon-tip", () => new THREE.ConeGeometry(0.055, 0.14, 4), m.metal, [x, 0.77, 0.08], [0, 0, x]);
+      box("weapon-grip", [0.12, 0.055, 0.05], m.gold, [x, 0.2, 0.06]);
+      box("weapon-handle", [0.04, 0.18, 0.04], m.leather, [x, 0.1, 0.06]);
     }
   } else if (feature === "reliquary") {
     mesh("reliquary-base", () => new THREE.CylinderGeometry(0.26, 0.32, 0.16, 8), m.gold, [0, 0.08, 0]);
-    box("reliquary-case", [0.38, 0.5, 0.32], m.paleStone, [0, 0.4, 0]);
+    box("reliquary-case", [0.38, 0.5, 0.32], m.glass, [0, 0.4, 0]);
+    for (const [x, z] of [[-0.2, -0.17], [0.2, -0.17], [-0.2, 0.17], [0.2, 0.17]] as const) box("reliquary-frame", [0.035, 0.54, 0.035], m.gold, [x, 0.4, z]);
     mesh("reliquary-gem", () => new THREE.OctahedronGeometry(0.15), m.violetGlow, [0, 0.42, -0.18]);
   } else if (feature === "supply-crates") {
     box("crate-large", [0.48, 0.42, 0.46], m.wood, [-0.14, 0.21, 0.08]);
     box("crate-small", [0.34, 0.3, 0.34], m.darkWood, [0.24, 0.15, -0.18], [0, 0.22, 0]);
     for (const y of [0.08, 0.34]) box("crate-band", [0.5, 0.045, 0.48], m.metal, [-0.14, y, 0.08]);
+    for (const rotation of [-0.72, 0.72]) box("crate-brace", [0.055, 0.48, 0.5], m.darkWood, [-0.14, 0.22, 0.08], [0, 0, rotation]);
   } else if (feature === "altar") {
     box("altar-step-a", [0.72, 0.1, 0.58], m.darkStone, [0, 0.05, 0]);
     box("altar-step-b", [0.6, 0.12, 0.45], m.stone, [0, 0.15, 0]);
@@ -2215,15 +2381,25 @@ function createFeatureModel(
       [Math.PI / 2, 0, 0],
     );
     context.animations.push({ object: rune, kind: "portal", phase: index, baseY: rune.position.y });
+    for (const x of [-0.2, 0.2]) {
+      box("altar-candle", [0.055, 0.14, 0.055], m.linen, [x, 0.42, 0.1]);
+      mesh("altar-flame", () => new THREE.ConeGeometry(0.032, 0.1, 8), m.emberGlow, [x, 0.54, 0.1]);
+    }
     group.userData.glow = { color: 0x8c6cff, intensity: 1.25, distance: 3.5 };
   } else if (feature === "nature-shrine") {
     mesh("shrine-stone", () => new THREE.DodecahedronGeometry(0.3, 0), m.stone, [0, 0.28, 0]);
     for (const angle of [0, 1.4, 2.8, 4.2]) {
       mesh("shrine-root", () => new THREE.CylinderGeometry(0.035, 0.06, 0.56, 7), m.darkWood, [Math.sin(angle) * 0.22, 0.17, Math.cos(angle) * 0.22], [0.35, angle, 0.18]);
     }
-    mesh("shrine-offering", () => new THREE.SphereGeometry(0.11, 10, 8), m.green, [0, 0.58, 0]);
+    for (const angle of [0.5, 2.2, 3.8, 5.4]) {
+      mesh("shrine-leaf", () => new THREE.ConeGeometry(0.07, 0.24, 5), m.green, [Math.sin(angle) * 0.29, 0.18, Math.cos(angle) * 0.29], [Math.PI / 2.6, angle, 0]);
+    }
+    mesh("shrine-offering", () => new THREE.SphereGeometry(0.11, 14, 10), m.gold, [0, 0.58, 0]);
   } else if (feature === "arcane-altar") {
     mesh("arcane-plinth", () => new THREE.CylinderGeometry(0.36, 0.42, 0.24, 8), m.darkStone, [0, 0.12, 0]);
+    for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      mesh("arcane-support", () => new THREE.CylinderGeometry(0.045, 0.065, 0.34, 10), m.bronze, [Math.sin(angle) * 0.26, 0.34, Math.cos(angle) * 0.26], [0.18 * Math.cos(angle), angle, 0.18 * Math.sin(angle)]);
+    }
     const ring = mesh("arcane-rune", () => new THREE.TorusGeometry(0.24, 0.035, 8, 28), m.violetGlow, [0, 0.31, 0], [Math.PI / 2, 0, 0]);
     mesh("arcane-focus", () => new THREE.OctahedronGeometry(0.16), m.cyanGlow, [0, 0.57, 0]);
     context.animations.push({ object: ring, kind: "portal", phase: index, baseY: 0.31 });
@@ -2233,26 +2409,34 @@ function createFeatureModel(
     box("sacrifice-slab", [0.72, 0.14, 0.46], m.paleStone, [0, 0.28, 0]);
     for (const x of [-0.25, 0.25]) mesh("restraint", () => new THREE.TorusGeometry(0.08, 0.025, 7, 12), m.metal, [x, 0.37, 0], [Math.PI / 2, 0, 0]);
     box("blood-channel", [0.055, 0.025, 0.46], m.blood, [0, 0.36, 0]);
+    mesh("sacrifice-bowl", () => new THREE.CylinderGeometry(0.12, 0.08, 0.08, 14), m.bronze, [0, 0.4, -0.16]);
   } else if (feature === "blood-pool" || feature === "blood-trail") {
     const trail = feature === "blood-trail";
-    mesh("blood-decal", () => new THREE.CircleGeometry(trail ? 0.28 : 0.42, 24), m.blood, [0, 0.018, 0], [-Math.PI / 2, 0, trail ? 0.4 : 0], [trail ? 1.7 : 1, trail ? 0.5 : 0.82, 1]);
+    mesh(`blood-decal-${trail ? "trail" : "pool"}`, () => new THREE.CircleGeometry(trail ? 0.28 : 0.42, 24), m.blood, [0, 0.018, 0], [-Math.PI / 2, 0, trail ? 0.4 : 0], [trail ? 1.7 : 1, trail ? 0.5 : 0.82, 1]);
     if (trail) {
       for (const offset of [-0.32, 0.32]) mesh("blood-drop", () => new THREE.CircleGeometry(0.08, 12), m.blood, [offset, 0.019, offset * 0.35], [-Math.PI / 2, 0, 0]);
     }
   } else if (feature === "skeleton" || feature === "corpse" || feature === "bone-pile") {
     const corpse = feature === "corpse";
     const pile = feature === "bone-pile";
-    mesh("skull", () => new THREE.SphereGeometry(pile ? 0.13 : 0.11, 10, 8), m.bone, [pile ? -0.12 : -0.28, pile ? 0.12 : 0.08, pile ? 0.06 : 0]);
+    mesh(`skull-${pile ? "pile" : "body"}`, () => new THREE.SphereGeometry(pile ? 0.13 : 0.11, 12, 9), m.bone, [pile ? -0.12 : -0.28, pile ? 0.12 : 0.08, pile ? 0.06 : 0]);
+    if (!pile) {
+      for (const z of [-0.055, 0.055]) mesh("skull-eye", () => new THREE.SphereGeometry(0.026, 8, 6), m.black, [-0.36, 0.1, z]);
+      box("jaw", [0.09, 0.04, 0.1], m.bone, [-0.25, 0.045, 0]);
+    }
     const boneCount = pile ? 8 : 5;
     for (let bone = 0; bone < boneCount; bone += 1) {
       const angle = bone * 1.31;
-      mesh("long-bone", () => new THREE.CylinderGeometry(0.026, 0.034, pile ? 0.34 : 0.42, 7), m.bone, [Math.sin(angle) * (pile ? 0.22 : 0.16), 0.07 + (bone % 2) * 0.03, Math.cos(angle) * 0.2], [Math.PI / 2, angle, 0]);
+      mesh(`long-bone-${pile ? "pile" : "body"}`, () => new THREE.CylinderGeometry(0.026, 0.034, pile ? 0.34 : 0.42, 9), m.bone, [Math.sin(angle) * (pile ? 0.22 : 0.16), 0.07 + (bone % 2) * 0.03, Math.cos(angle) * 0.2], [Math.PI / 2, angle, 0]);
     }
     if (corpse) {
       box("corpse-torso", [0.3, 0.12, 0.55], m.cloth, [0.08, 0.12, 0]);
       box("corpse-armor", [0.32, 0.08, 0.32], m.metal, [0.08, 0.2, 0.04]);
+      mesh("corpse-head", () => new THREE.SphereGeometry(0.1, 12, 8), m.bone, [-0.26, 0.13, 0]);
+      for (const z of [-0.13, 0.13]) box("corpse-boot", [0.18, 0.12, 0.13], m.leather, [0.4, 0.1, z]);
     }
   } else if (feature === "crystal") {
+    mesh("crystal-base", () => new THREE.CylinderGeometry(0.32, 0.38, 0.1, 9), m.darkStone, [0, 0.05, 0]);
     const crystals = [
       [-0.17, 0.27, 0.05, 0.48, -0.14] as const,
       [0.06, 0.34, -0.02, 0.65, 0.08] as const,
@@ -2262,7 +2446,7 @@ function createFeatureModel(
     for (const [x, y, z, height, tilt] of crystals) {
       const crystal = mesh(
         `crystal-${height}`,
-        () => new THREE.ConeGeometry(0.11, height, 5),
+        () => new THREE.ConeGeometry(0.11, height, 7),
         m.cyanGlow,
         [x, y, z],
         [tilt, 0, -tilt * 0.7],
@@ -2276,20 +2460,22 @@ function createFeatureModel(
     }
     group.userData.glow = { color: 0x42e8e5, intensity: 1.85, distance: 4.2 };
   } else if (feature === "crystal-spire") {
-    const spire = mesh("crystal-spire", () => new THREE.ConeGeometry(0.24, 1.08, 6), m.cyanGlow, [0, 0.54, 0], [0.05, 0.2, -0.04]);
-    for (const x of [-0.25, 0.25]) mesh("spire-shard", () => new THREE.ConeGeometry(0.1, 0.48, 5), m.violetGlow, [x, 0.24, 0.06], [x, 0, -x]);
+    mesh("spire-base", () => new THREE.CylinderGeometry(0.33, 0.4, 0.12, 8), m.metal, [0, 0.06, 0]);
+    const spire = mesh("crystal-spire", () => new THREE.ConeGeometry(0.24, 1.08, 8), m.cyanGlow, [0, 0.54, 0], [0.05, 0.2, -0.04]);
+    for (const x of [-0.25, 0.25]) mesh("spire-shard", () => new THREE.ConeGeometry(0.1, 0.48, 7), m.violetGlow, [x, 0.24, 0.06], [x, 0, -x]);
     context.animations.push({ object: spire, kind: "crystal", phase: index, baseY: 0.54 });
     group.userData.glow = { color: 0x42e8e5, intensity: 2.2, distance: 5 };
   } else if (feature === "geode") {
     for (const x of [-0.18, 0.18]) {
-      mesh("geode-shell", () => new THREE.SphereGeometry(0.34, 12, 9, 0, Math.PI), m.darkStone, [x, 0.28, 0], [0, x < 0 ? -Math.PI / 2 : Math.PI / 2, 0]);
-      mesh("geode-core", () => new THREE.CircleGeometry(0.25, 12), x < 0 ? m.violetGlow : m.cyanGlow, [x * 0.8, 0.28, 0], [0, x < 0 ? Math.PI / 2 : -Math.PI / 2, 0]);
+      mesh("geode-shell", () => new THREE.SphereGeometry(0.34, 16, 12, 0, Math.PI), m.darkStone, [x, 0.28, 0], [0, x < 0 ? -Math.PI / 2 : Math.PI / 2, 0]);
+      mesh("geode-core", () => new THREE.CircleGeometry(0.25, 18), x < 0 ? m.violetGlow : m.cyanGlow, [x * 0.8, 0.28, 0], [0, x < 0 ? Math.PI / 2 : -Math.PI / 2, 0]);
     }
+    for (const x of [-0.2, -0.08, 0.08, 0.2]) mesh("geode-crystal", () => new THREE.ConeGeometry(0.045, 0.2, 6), x < 0 ? m.violetGlow : m.cyanGlow, [x, 0.3 + Math.abs(x) * 0.25, -0.08], [0.2, 0, x]);
     group.userData.glow = { color: 0x7f75ff, intensity: 1.5, distance: 3.8 };
   } else if (feature === "crystal-ring") {
     for (let shard = 0; shard < 8; shard += 1) {
       const angle = (shard / 8) * Math.PI * 2;
-      mesh("ring-crystal", () => new THREE.ConeGeometry(0.085, 0.32 + (shard % 3) * 0.06, 5), shard % 2 ? m.violetGlow : m.cyanGlow, [Math.sin(angle) * 0.34, 0.18, Math.cos(angle) * 0.34], [0.12, angle, -Math.sin(angle) * 0.16]);
+      mesh(`ring-crystal-${shard % 3}`, () => new THREE.ConeGeometry(0.085, 0.32 + (shard % 3) * 0.06, 7), shard % 2 ? m.violetGlow : m.cyanGlow, [Math.sin(angle) * 0.34, 0.18, Math.cos(angle) * 0.34], [0.12, angle, -Math.sin(angle) * 0.16]);
     }
     group.userData.glow = { color: 0x8d7cff, intensity: 1.7, distance: 4.1 };
   } else if (feature === "torch") {
@@ -2305,6 +2491,7 @@ function createFeatureModel(
       m.metal,
       [0, 0.69, 0],
     );
+    mesh("torch-wrap", () => new THREE.TorusGeometry(0.05, 0.012, 7, 16), m.leather, [0, 0.58, 0], [Math.PI / 2, 0, 0]);
     const flame = mesh(
       "torch-flame",
       () => new THREE.ConeGeometry(0.085, 0.24, 9),
@@ -2322,6 +2509,10 @@ function createFeatureModel(
       height: 0.83,
     };
   } else if (feature === "campfire") {
+    for (let stone = 0; stone < 9; stone += 1) {
+      const angle = (stone / 9) * Math.PI * 2;
+      mesh(`campfire-stone-${stone % 2}`, () => new THREE.DodecahedronGeometry(0.085 + (stone % 2) * 0.012, 0), stone % 2 ? m.stone : m.darkStone, [Math.sin(angle) * 0.34, 0.07, Math.cos(angle) * 0.34], [stone * 0.3, angle, 0]);
+    }
     for (const rotation of [-Math.PI / 4, Math.PI / 4]) {
       mesh(
         "campfire-log",
@@ -2358,6 +2549,7 @@ function createFeatureModel(
     };
   } else if (feature === "wall-sconce") {
     box("sconce-backplate", [0.22, 0.42, 0.08], m.metal, [0, 0.58, 0.3]);
+    mesh("sconce-medallion", () => new THREE.TorusGeometry(0.085, 0.018, 8, 18), m.bronze, [0, 0.63, 0.245]);
     mesh(
       "sconce-arm",
       () => new THREE.CylinderGeometry(0.035, 0.045, 0.34, 8),
@@ -2399,6 +2591,7 @@ function createFeatureModel(
     ] as const) {
       box("lantern-frame", [0.035, 0.42, 0.035], m.metal, [x, 0.36, z]);
     }
+    for (const rotation of [0, Math.PI / 2]) mesh("lantern-glass", () => new THREE.PlaneGeometry(0.24, 0.34), m.glass, [0, 0.36, 0], [0, rotation, 0]);
     const core = mesh(
       "lantern-core",
       () => new THREE.SphereGeometry(0.13, 12, 9),
@@ -2444,7 +2637,8 @@ function createFeatureModel(
           [0, 0, Math.PI / 2 + (x < 0 ? -0.34 : 0.34)],
         );
       }
-      box("candle", [0.075, 0.2, 0.075], m.paleStone, [x, y, 0]);
+      box("candle", [0.075, 0.2, 0.075], m.linen, [x, y, 0]);
+      mesh("candle-wax", () => new THREE.SphereGeometry(0.045, 10, 6), m.linen, [x, y + 0.1, 0], [0, 0, 0], [1, 0.35, 1]);
       const flame = mesh(
         "candle-flame",
         () => new THREE.ConeGeometry(0.042, 0.14, 8),
@@ -2535,6 +2729,8 @@ function createFeatureModel(
       m.metal,
       [0, 0.31, 0],
     );
+    mesh("brazier-rim", () => new THREE.TorusGeometry(0.22, 0.025, 9, 20), m.bronze, [0, 0.38, 0], [Math.PI / 2, 0, 0]);
+    for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) mesh("brazier-coal", () => new THREE.DodecahedronGeometry(0.055, 0), m.emberGlow, [Math.sin(angle) * 0.1, 0.4, Math.cos(angle) * 0.1]);
     const flame = mesh(
       "brazier-flame",
       () => new THREE.ConeGeometry(0.12, 0.3, 8),
@@ -2568,6 +2764,10 @@ function createFeatureModel(
       m.paleStone,
       [0, 0.33, 0],
     );
+    mesh("fountain-upper-bowl", () => new THREE.CylinderGeometry(0.16, 0.08, 0.1, 18), m.paleStone, [0, 0.53, 0]);
+    for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      mesh("fountain-stream", () => new THREE.CylinderGeometry(0.018, 0.025, 0.26, 8), m.water, [Math.sin(angle) * 0.14, 0.4, Math.cos(angle) * 0.14], [0.45 * Math.cos(angle), angle, 0.45 * Math.sin(angle)]);
+    }
     const water = mesh(
       "fountain-spray",
       () => new THREE.SphereGeometry(0.1, 12, 8),
@@ -2582,20 +2782,27 @@ function createFeatureModel(
     mesh("banner-rod", () => new THREE.CylinderGeometry(0.025, 0.025, 0.8, 8), m.metal, [0, 0.82, 0], [0, 0, Math.PI / 2]);
     box("banner-cloth", [0.58, 0.72, 0.04], m.cloth, [0, 0.47, 0]);
     mesh("banner-point", () => new THREE.ConeGeometry(0.29, 0.32, 3), m.cloth, [0, 0.05, 0], [0, 0, Math.PI]);
+    mesh("banner-emblem", () => new THREE.CircleGeometry(0.16, 18), m.gold, [0, 0.5, -0.025]);
+    mesh("banner-emblem-cutout", () => new THREE.TorusGeometry(0.075, 0.018, 8, 18), m.redCloth, [0, 0.5, -0.035]);
   } else if (feature === "statue") {
     mesh("statue-base", () => new THREE.CylinderGeometry(0.32, 0.38, 0.18, 10), m.darkStone, [0, 0.09, 0]);
     box("statue-body", [0.3, 0.55, 0.24], m.stone, [0, 0.45, 0]);
     mesh("statue-head", () => new THREE.SphereGeometry(0.16, 10, 8), m.paleStone, [0, 0.82, 0]);
     for (const x of [-0.2, 0.2]) mesh("statue-arm", () => new THREE.CylinderGeometry(0.055, 0.07, 0.48, 8), m.stone, [x, 0.51, 0], [0, 0, x]);
+    mesh("statue-helmet", () => new THREE.ConeGeometry(0.19, 0.24, 8), m.bronze, [0, 1.0, 0]);
+    mesh("statue-shield", () => new THREE.CylinderGeometry(0.25, 0.25, 0.055, 12), m.bronze, [-0.27, 0.52, -0.05], [Math.PI / 2, 0, 0]);
+    box("statue-sword", [0.055, 0.72, 0.055], m.metal, [0.29, 0.42, 0], [0, 0, -0.14]);
   } else if (feature === "urns") {
     for (const [x, z, scale] of [[-0.24, 0.05, 1], [0.14, -0.14, 0.78], [0.25, 0.2, 0.62]] as const) {
-      mesh("urn", () => new THREE.CylinderGeometry(0.12, 0.18, 0.38, 10), m.paleStone, [x, 0.19 * scale, z], [0, x, 0], [scale, scale, scale]);
+      mesh("urn", () => new THREE.CylinderGeometry(0.12, 0.18, 0.38, 14), m.ceramic, [x, 0.19 * scale, z], [0, x, 0], [scale, scale, scale]);
       mesh("urn-rim", () => new THREE.TorusGeometry(0.12, 0.025, 6, 12), m.gold, [x, 0.38 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
+      mesh("urn-band", () => new THREE.TorusGeometry(0.15, 0.016, 7, 16), m.bronze, [x, 0.24 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
     }
   } else if (feature === "mushrooms") {
     for (const [x, z, size] of [[-0.22, 0.12, 0.8], [0.02, -0.12, 1.15], [0.24, 0.16, 0.65], [-0.05, 0.24, 0.55]] as const) {
       mesh("mushroom-stem", () => new THREE.CylinderGeometry(0.04, 0.065, 0.3, 8), m.paleStone, [x, 0.15 * size, z], [0, 0, 0], [size, size, size]);
       mesh("mushroom-cap", () => new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), size > 1 ? m.violetGlow : m.cyanGlow, [x, 0.3 * size, z], [0, 0, 0], [size, size * 0.65, size]);
+      for (const angle of [0.6, 2.7, 4.8]) mesh("mushroom-spot", () => new THREE.SphereGeometry(0.022, 8, 5), m.linen, [x + Math.sin(angle) * 0.08 * size, 0.34 * size, z + Math.cos(angle) * 0.08 * size], [0, 0, 0], [size, 0.45 * size, size]);
     }
     group.userData.glow = { color: 0x8e75ff, intensity: 1.1, distance: 3.4 };
   } else if (feature === "treasure") {
@@ -2605,6 +2812,7 @@ function createFeatureModel(
       box("chest-band", [0.055, 0.48, 0.42], m.gold, [x, 0.25, 0]);
     }
     box("chest-lock", [0.11, 0.14, 0.045], m.gold, [0, 0.28, -0.215]);
+    for (const x of [-0.16, -0.05, 0.07, 0.18]) mesh("chest-coins", () => new THREE.CylinderGeometry(0.045, 0.045, 0.014, 10), m.gold, [x, 0.5 + Math.abs(x) * 0.1, -0.02], [Math.PI / 2, 0, x * 2]);
   } else if (feature === "pillar") {
     mesh(
       "pillar-base",
@@ -2624,19 +2832,29 @@ function createFeatureModel(
       m.stone,
       [0, 0.9, 0],
     );
+    for (let flute = 0; flute < 8; flute += 1) {
+      const angle = (flute / 8) * Math.PI * 2;
+      mesh("pillar-flute", () => new THREE.CylinderGeometry(0.014, 0.018, 0.68, 6), m.paleStone, [Math.sin(angle) * 0.19, 0.47, Math.cos(angle) * 0.19]);
+    }
   } else if (feature === "broken-pillar") {
     mesh("broken-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.14, 9), m.stone, [0, 0.07, 0]);
     mesh("broken-shaft", () => new THREE.CylinderGeometry(0.18, 0.22, 0.48, 9), m.paleStone, [0, 0.36, 0], [0.08, 0, -0.1]);
+    for (const angle of [0, 2.1, 4.2]) mesh("broken-cap-shard", () => new THREE.ConeGeometry(0.09, 0.18, 5), m.darkStone, [Math.sin(angle) * 0.1, 0.64, Math.cos(angle) * 0.1], [0.3, angle, 0.2]);
     for (const [x, z] of [[0.28, 0.18], [-0.24, 0.24], [0.18, -0.28]] as const) mesh("pillar-rubble", () => new THREE.DodecahedronGeometry(0.11, 0), m.stone, [x, 0.08, z]);
   } else if (feature === "carved-column") {
     mesh("carved-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.14, 8), m.darkStone, [0, 0.07, 0]);
     mesh("carved-shaft", () => new THREE.CylinderGeometry(0.2, 0.22, 0.78, 8), m.stone, [0, 0.52, 0]);
     for (const y of [0.3, 0.52, 0.74]) mesh("carved-ring", () => new THREE.TorusGeometry(0.22, 0.035, 7, 12), m.gold, [0, y, 0], [Math.PI / 2, 0, 0]);
+    for (const y of [0.38, 0.62]) mesh("carved-rune", () => new THREE.TorusGeometry(0.11, 0.015, 7, 14), m.violetGlow, [0, y, -0.19]);
     mesh("carved-cap", () => new THREE.CylinderGeometry(0.34, 0.25, 0.16, 8), m.paleStone, [0, 0.98, 0]);
   } else if (feature === "crystal-pillar") {
     mesh("crystal-pillar-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.14, 6), m.metal, [0, 0.07, 0]);
     const core = mesh("crystal-pillar-core", () => new THREE.CylinderGeometry(0.18, 0.24, 0.86, 6), m.cyanGlow, [0, 0.55, 0]);
     mesh("crystal-pillar-cap", () => new THREE.OctahedronGeometry(0.28), m.violetGlow, [0, 1.02, 0]);
+    for (let prong = 0; prong < 6; prong += 1) {
+      const angle = (prong / 6) * Math.PI * 2;
+      mesh("crystal-pillar-prong", () => new THREE.ConeGeometry(0.055, 0.32, 6), m.metal, [Math.sin(angle) * 0.24, 0.22, Math.cos(angle) * 0.24], [0.32 * Math.cos(angle), angle, 0.32 * Math.sin(angle)]);
+    }
     context.animations.push({ object: core, kind: "crystal", phase: index, baseY: 0.55 });
     group.userData.glow = { color: 0x56e4e5, intensity: 1.65, distance: 4.4 };
   } else if (feature === "bone-column") {
@@ -2646,6 +2864,7 @@ function createFeatureModel(
     }
     mesh("bone-cap", () => new THREE.TorusGeometry(0.23, 0.075, 7, 14), m.bone, [0, 0.92, 0], [Math.PI / 2, 0, 0]);
     mesh("bone-skull", () => new THREE.SphereGeometry(0.16, 10, 8), m.bone, [0, 1.06, 0]);
+    for (const x of [-0.06, 0.06]) mesh("bone-skull-eye", () => new THREE.SphereGeometry(0.032, 8, 6), m.black, [x, 1.08, -0.13]);
   } else if (feature === "bridge") {
     for (let plank = -2; plank <= 2; plank += 1) {
       box(
@@ -2657,7 +2876,8 @@ function createFeatureModel(
       );
     }
     for (const x of [-0.43, 0.43]) {
-      box("bridge-rail", [0.035, 0.2, 0.9], m.metal, [x, 0.18, 0]);
+      for (const z of [-0.36, 0, 0.36]) mesh("bridge-post", () => new THREE.CylinderGeometry(0.022, 0.03, 0.28, 8), m.wood, [x, 0.2, z]);
+      mesh("bridge-rope", () => new THREE.CylinderGeometry(0.018, 0.018, 0.82, 8), m.leather, [x, 0.3, 0], [Math.PI / 2, 0, 0]);
     }
   } else if (feature === "trap") {
     box("trap-plate", [0.72, 0.035, 0.72], m.darkStone, [0, 0.025, 0]);
@@ -2678,15 +2898,18 @@ function createFeatureModel(
     for (const x of [-0.25, 0, 0.25]) for (const z of [-0.25, 0, 0.25]) mesh("spike", () => new THREE.ConeGeometry(0.055, 0.34, 6), m.metal, [x, 0.19, z]);
   } else if (feature === "blade-trap") {
     box("blade-slot", [0.82, 0.05, 0.22], m.darkStone, [0, 0.03, 0]);
-    for (const x of [-0.24, 0.24]) mesh("blade", () => new THREE.BoxGeometry(0.06, 0.32, 0.55), m.metal, [x, 0.18, 0], [0, 0, x]);
+    for (const x of [-0.24, 0.24]) {
+      mesh("blade", () => new THREE.BoxGeometry(0.06, 0.32, 0.55), m.metal, [x, 0.18, 0], [0, 0, x]);
+      mesh("blade-tip", () => new THREE.ConeGeometry(0.08, 0.22, 4), m.metal, [x, 0.39, 0], [0, 0, x]);
+    }
   } else if (feature === "pressure-plate") {
     box("pressure-frame", [0.78, 0.04, 0.78], m.darkStone, [0, 0.02, 0]);
     box("pressure-center", [0.58, 0.055, 0.58], m.stone, [0, 0.055, 0]);
     for (const x of [-0.24, 0.24]) box("pressure-hinge", [0.08, 0.07, 0.18], m.metal, [x, 0.08, 0.3]);
   } else if (feature === "acid-vent") {
     mesh("vent-base", () => new THREE.CylinderGeometry(0.34, 0.4, 0.09, 12), m.metal, [0, 0.045, 0]);
-    for (const [x, z] of [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]] as const) mesh("vent-nozzle", () => new THREE.CylinderGeometry(0.055, 0.08, 0.18, 8), m.green, [x, 0.13, z]);
-    mesh("acid-core", () => new THREE.CylinderGeometry(0.18, 0.18, 0.035, 12), m.cyanGlow, [0, 0.11, 0]);
+    for (const [x, z] of [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]] as const) mesh("vent-nozzle", () => new THREE.CylinderGeometry(0.055, 0.08, 0.18, 10), m.rust, [x, 0.13, z]);
+    mesh("acid-core", () => new THREE.CylinderGeometry(0.18, 0.18, 0.035, 16), m.acid, [0, 0.11, 0]);
     group.userData.glow = { color: 0x7de35f, intensity: 0.9, distance: 2.8 };
   }
 
@@ -2733,9 +2956,16 @@ function applyFeatureVariation(
         clamp(hsl.s * saturationScale, 0, 1),
         clamp(hsl.l * (0.9 + random(childIndex + 12) * 0.2), 0.03, 0.92),
       );
+      const colorRole = (source.userData.featureColorRole ?? "fixed") as FeatureColorRole;
       const biomeInfluence =
-        biome === "fey" || biome === "blight" ? 0.28 : 0.14;
-      material.color.lerp(biomeTint, biomeInfluence + strength * 0.12);
+        colorRole === "biome"
+          ? FEATURE_MODEL_STANDARD.biomeTint +
+            (biome === "fey" || biome === "blight" ? 0.12 : 0) +
+            strength * 0.08
+          : colorRole === "accent"
+            ? FEATURE_MODEL_STANDARD.accentTint + strength * 0.03
+            : 0;
+      if (biomeInfluence > 0) material.color.lerp(biomeTint, biomeInfluence);
       if (material.emissive.getHex() !== 0) {
         material.emissive.offsetHSL(hueShift, (saturationScale - 1) * 0.18, 0);
       } else if (biome === "fey" || biome === "crystal") {
