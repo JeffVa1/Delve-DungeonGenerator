@@ -19,6 +19,8 @@ import type {
   TileFeatureConfig,
 } from "@/lib/dungeon";
 import { SURFACE_STYLES } from "@/lib/editor-catalog";
+import { EXPANSION_MODEL_ASSETS } from "@/lib/asset-expansion";
+import type { ExpansionProceduralModelId } from "@/lib/asset-expansion";
 
 export type DungeonViewMode = "top" | "iso" | "orbit";
 export type WallVisibility = "auto" | "full" | "hidden";
@@ -113,6 +115,8 @@ export interface DungeonViewport3DProps {
 
 const FLOOR_ATLAS_URL = "/assets/delve-floor-material-variants.png";
 const WALL_ATLAS_URL = "/assets/delve-wall-material-variants.png";
+const FLOOR_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-floor-expansion-atlas.webp";
+const WALL_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-wall-expansion-atlas.webp";
 const ELEVATION_STEP = 0.38;
 const TILE_DEPTH = 0.16;
 const WALL_HEIGHT = 1.18;
@@ -147,7 +151,7 @@ interface FeatureModelQualitySpec {
  * every build so a future asset cannot silently regress into an unrelated or
  * generic primitive.
  */
-const FEATURE_MODEL_QUALITY = {
+const CORE_FEATURE_MODEL_QUALITY = {
   "stairs-up": { readableAs: "ascending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   "stairs-down": { readableAs: "descending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   ladder: { readableAs: "hooked rung ladder", requiredParts: ["ladder-rail", "ladder-rung", "ladder-hook"] },
@@ -202,7 +206,29 @@ const FEATURE_MODEL_QUALITY = {
   candelabra: { readableAs: "three-candle candelabra", requiredParts: ["candelabra-base", "candle", "candle-flame"] },
   "magic-orb": { readableAs: "ringed arcane orb", requiredParts: ["orb-pedestal", "magic-orb", "orb-ring"] },
   "crystal-lamp": { readableAs: "caged crystal lamp", requiredParts: ["crystal-lamp-base", "crystal-lamp-crystal", "crystal-lamp-cage"] },
-} as const satisfies Record<ProceduralModelId, FeatureModelQualitySpec>;
+} as const satisfies Record<
+  Exclude<ProceduralModelId, ExpansionProceduralModelId>,
+  FeatureModelQualitySpec
+>;
+
+const EXPANSION_MODEL_BY_ID = Object.fromEntries(
+  EXPANSION_MODEL_ASSETS.map((asset) => [asset.id, asset]),
+) as Record<ExpansionProceduralModelId, (typeof EXPANSION_MODEL_ASSETS)[number]>;
+
+const EXPANSION_FEATURE_MODEL_QUALITY = Object.fromEntries(
+  EXPANSION_MODEL_ASSETS.map((asset) => [
+    asset.id,
+    {
+      readableAs: asset.label.toLowerCase(),
+      requiredParts: ["expansion-base", "expansion-primary", "expansion-detail"],
+    },
+  ]),
+) as Record<ExpansionProceduralModelId, FeatureModelQualitySpec>;
+
+const FEATURE_MODEL_QUALITY: Record<ProceduralModelId, FeatureModelQualitySpec> = {
+  ...CORE_FEATURE_MODEL_QUALITY,
+  ...EXPANSION_FEATURE_MODEL_QUALITY,
+};
 
 const DEFAULT_GLOBAL_LIGHTING = {
   ambientIntensity: 2.35,
@@ -244,9 +270,9 @@ const BIOME_TINT: Record<BiomeId, string> = {
   blight: "#c34a59",
 };
 
-const SURFACE_STYLE_CELL = Object.fromEntries(
-  SURFACE_STYLES.map((style) => [style.id, style.cell]),
-) as Record<SurfaceStyleId, number>;
+const SURFACE_STYLE_BY_ID = Object.fromEntries(
+  SURFACE_STYLES.map((style) => [style.id, style]),
+) as Record<SurfaceStyleId, (typeof SURFACE_STYLES)[number]>;
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ORIGIN = new THREE.Vector3(0, 0, 0);
@@ -309,6 +335,8 @@ interface SceneState {
   raycaster: THREE.Raycaster;
   floorAtlas: THREE.Texture;
   wallAtlas: THREE.Texture;
+  floorExpansionAtlas: THREE.Texture;
+  wallExpansionAtlas: THREE.Texture;
   worldRoot: THREE.Group | null;
   selectionRoot: THREE.Group | null;
   paintPreviewRoot: THREE.Group | null;
@@ -515,7 +543,9 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       if (
         stateRef.current !== state ||
         !floorAtlas.image ||
-        !wallAtlas.image
+        !wallAtlas.image ||
+        !floorExpansionAtlas.image ||
+        !wallExpansionAtlas.image
       ) {
         return;
       }
@@ -537,8 +567,18 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     };
     const floorAtlas = loader.load(FLOOR_ATLAS_URL, rebuildAfterTexturesLoad);
     const wallAtlas = loader.load(WALL_ATLAS_URL, rebuildAfterTexturesLoad);
+    const floorExpansionAtlas = loader.load(
+      FLOOR_EXPANSION_ATLAS_URL,
+      rebuildAfterTexturesLoad,
+    );
+    const wallExpansionAtlas = loader.load(
+      WALL_EXPANSION_ATLAS_URL,
+      rebuildAfterTexturesLoad,
+    );
     floorAtlas.anisotropy = maxAnisotropy;
     wallAtlas.anisotropy = maxAnisotropy;
+    floorExpansionAtlas.anisotropy = maxAnisotropy;
+    wallExpansionAtlas.anisotropy = maxAnisotropy;
 
     const hoverRoot = createHoverRoot();
     scene.add(hoverRoot);
@@ -558,6 +598,8 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       raycaster: new THREE.Raycaster(),
       floorAtlas,
       wallAtlas,
+      floorExpansionAtlas,
+      wallExpansionAtlas,
       worldRoot: null,
       selectionRoot: null,
       paintPreviewRoot: null,
@@ -631,6 +673,8 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       disposeObjectTree(state.hoverRoot);
       state.floorAtlas.dispose();
       state.wallAtlas.dispose();
+      state.floorExpansionAtlas.dispose();
+      state.wallExpansionAtlas.dispose();
       renderer.renderLists.dispose();
       renderer.dispose();
       scene.clear();
@@ -1212,6 +1256,7 @@ function buildDungeonWorld(
   for (const entry of floorGroups.values()) {
     const material = createFloorMaterial(
       state.floorAtlas,
+      state.floorExpansionAtlas,
       entry.biome,
       entry.kind,
       styleSet,
@@ -1534,6 +1579,7 @@ function buildWalls(
     if (current) return current;
     const material = createWallMaterial(
       state.wallAtlas,
+      state.wallExpansionAtlas,
       biome,
       styles,
       tile.wallStyle,
@@ -1555,7 +1601,12 @@ function buildWalls(
     ].join(":");
     const current = stepMaterials.get(key);
     if (current) return current;
-    const material = createElevationWallMaterial(state.floorAtlas, tile, styles);
+    const material = createElevationWallMaterial(
+      state.floorAtlas,
+      state.floorExpansionAtlas,
+      tile,
+      styles,
+    );
     stepMaterials.set(key, material);
     ownedMaterials.push(material);
     return material;
@@ -1664,6 +1715,7 @@ function buildWalls(
 
 function createFloorMaterial(
   atlas: THREE.Texture,
+  expansionAtlas: THREE.Texture,
   biome: BiomeId,
   kind: Tile["kind"],
   styles: ReadonlySet<string>,
@@ -1671,16 +1723,19 @@ function createFloorMaterial(
   surfaceStyle?: SurfaceStyleId,
   variant = 0,
 ) {
+  const surface = surfaceStyle ? SURFACE_STYLE_BY_ID[surfaceStyle] : undefined;
   const cell =
     kind === "water"
       ? 2
       : kind === "lava"
         ? 11
-        : surfaceStyle
-          ? SURFACE_STYLE_CELL[surfaceStyle]
+        : surface
+          ? surface.cell
           : FLOOR_ATLAS_CELL[biome];
-  const map = atlasSlice(atlas, cell, true);
-  const bumpMap = atlasSlice(atlas, cell, false);
+  const sourceAtlas = surface?.atlas === "expansion" ? expansionAtlas : atlas;
+  const gridSize = surface?.atlas === "expansion" ? 5 : 4;
+  const map = atlasSlice(sourceAtlas, cell, true, gridSize);
+  const bumpMap = atlasSlice(sourceAtlas, cell, false, gridSize);
   if (kind === "water") {
     return new THREE.MeshPhysicalMaterial({
       color: safeColor(liquid?.color, 0x5ccbd6),
@@ -1965,6 +2020,7 @@ function applyDoorAppearance(
 
 function createWallMaterial(
   atlas: THREE.Texture,
+  expansionAtlas: THREE.Texture,
   biome: BiomeId,
   styles: ReadonlySet<string>,
   surfaceStyle?: SurfaceStyleId,
@@ -1979,14 +2035,17 @@ function createWallMaterial(
     fey: 10,
     blight: 15,
   };
+  const surface = surfaceStyle ? SURFACE_STYLE_BY_ID[surfaceStyle] : undefined;
   const cell =
-    surfaceStyle
-      ? SURFACE_STYLE_CELL[surfaceStyle]
+    surface
+      ? surface.cell
       : styles.has("Ancient") || styles.has("Dilapidated")
       ? ancientCell[biome] ?? FLOOR_ATLAS_CELL[biome]
       : FLOOR_ATLAS_CELL[biome];
-  const map = atlasSlice(atlas, cell, true);
-  const bumpMap = atlasSlice(atlas, cell, false);
+  const sourceAtlas = surface?.atlas === "expansion" ? expansionAtlas : atlas;
+  const gridSize = surface?.atlas === "expansion" ? 5 : 4;
+  const map = atlasSlice(sourceAtlas, cell, true, gridSize);
+  const bumpMap = atlasSlice(sourceAtlas, cell, false, gridSize);
   const wallColor = new THREE.Color(BIOME_TINT[biome]);
   wallColor.offsetHSL((variant - 1.5) * 0.005, (variant - 1.5) * 0.01, (variant - 1.5) * 0.02);
   return new THREE.MeshStandardMaterial({
@@ -2001,6 +2060,7 @@ function createWallMaterial(
 
 function createElevationWallMaterial(
   floorAtlas: THREE.Texture,
+  floorExpansionAtlas: THREE.Texture,
   tile: Tile,
   styles: ReadonlySet<string>,
 ) {
@@ -2037,6 +2097,7 @@ function createElevationWallMaterial(
   }
   return createWallMaterial(
     floorAtlas,
+    floorExpansionAtlas,
     tile.biome,
     styles,
     tile.floorStyle,
@@ -2074,13 +2135,22 @@ function createLiquidSideTexture(kind: "water" | "lava", color: THREE.Color) {
   return texture;
 }
 
-function atlasSlice(atlas: THREE.Texture, cell: number, colorTexture: boolean) {
+function atlasSlice(
+  atlas: THREE.Texture,
+  cell: number,
+  colorTexture: boolean,
+  gridSize = 4,
+) {
   const texture = atlas.clone();
   texture.colorSpace = colorTexture ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.repeat.set(0.25, 0.25);
-  texture.offset.set((cell % 4) * 0.25, (3 - Math.floor(cell / 4)) * 0.25);
+  const scale = 1 / gridSize;
+  texture.repeat.set(scale, scale);
+  texture.offset.set(
+    (cell % gridSize) * scale,
+    (gridSize - 1 - Math.floor(cell / gridSize)) * scale,
+  );
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.needsUpdate = true;
@@ -2144,6 +2214,7 @@ function createFeatureMaterials() {
     wood: standard(0x8b542f, 0.82, 0.02, "accent"),
     darkWood: standard(0x482719, 0.9, 0.02, "accent"),
     metal: standard(0x71899a, 0.31, 0.78),
+    silver: standard(0xc3d0d8, 0.24, 0.86),
     bronze: standard(0xa86b35, 0.42, 0.66),
     rust: standard(0x7d3d27, 0.78, 0.34),
     gold: standard(0xe0aa32, 0.3, 0.72),
@@ -2160,8 +2231,17 @@ function createFeatureMaterials() {
     green: standard(0x3f7b43, 0.86, 0.01),
     acid: standard(0x79cf42, 0.34, 0.02),
     black: standard(0x05080d, 0.98, 0.01),
+    marble: standard(0xd7d8dc, 0.34, 0.05),
+    obsidian: standard(0x171426, 0.16, 0.18),
     cyanGlow: glow(0x55e8e2, 2.45),
     violetGlow: glow(0x9c6cff, 2.7),
+    amethystGlow: glow(0xa46cff, 2.45),
+    rubyGlow: glow(0xff365f, 2.5),
+    emeraldGlow: glow(0x36e28a, 2.35),
+    topazGlow: glow(0xffb83e, 2.4),
+    opalGlow: glow(0x8ff4e2, 2.15),
+    shadowGlow: glow(0x473c7a, 1.65),
+    sunGlow: glow(0xffd35a, 2.8),
     emberGlow: glow(0xff522a, 3.15),
     water,
     glass,
@@ -2338,6 +2418,630 @@ function createFeatureModel(
     mesh("urn-rim", () => new THREE.TorusGeometry(0.1, 0.022, 8, 18), m.gold, [x, y + 0.47 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
     for (const handleZ of [-1, 1]) {
       mesh("urn-handle", () => new THREE.TorusGeometry(0.09, 0.018, 8, 16, Math.PI), m.bronze, [x, y + 0.34 * scale, z + handleZ * 0.12 * scale], [0, handleZ > 0 ? 0 : Math.PI, Math.PI / 2], [scale, scale, scale]);
+    }
+  };
+  const buildExpansionModel = (modelId: ExpansionProceduralModelId) => {
+    const asset = EXPANSION_MODEL_BY_ID[modelId];
+    const seed = [...modelId].reduce((value, character) => value + character.charCodeAt(0), 0);
+    const variant = seed % 4;
+    const theme = asset.theme;
+    const accent =
+      theme.includes("amethyst")
+        ? m.amethystGlow
+        : theme.includes("ruby")
+          ? m.rubyGlow
+          : theme.includes("emerald")
+            ? m.emeraldGlow
+            : theme.includes("topaz")
+              ? m.topazGlow
+              : theme.includes("opal")
+                ? m.opalGlow
+                : theme.includes("obsidian")
+                  ? m.obsidian
+                  : theme.includes("marble")
+                    ? m.marble
+                    : theme.includes("silver")
+                      ? m.silver
+                      : theme.includes("iron") || theme.includes("chain") || theme.includes("vault")
+                        ? m.metal
+                        : theme.includes("bone")
+                          ? m.bone
+                          : ["fire", "lava", "infernal", "forge", "hearth", "coal", "burned"].some((value) => theme.includes(value))
+                            ? m.emberGlow
+                            : ["ice", "water", "sea", "crystal", "quartz", "sapphire", "lightning", "frozen"].some((value) => theme.includes(value))
+                              ? m.cyanGlow
+                              : ["arcane", "moon", "prophecy", "shadow", "spirit", "teleport", "polymorph", "sleep", "soul"].some((value) => theme.includes(value))
+                                ? theme.includes("shadow") ? m.shadowGlow : m.violetGlow
+                                : ["poison", "plague", "fey", "foxfire", "harvest", "vine", "root"].some((value) => theme.includes(value))
+                                  ? m.acid
+                                  : ["blood", "flesh", "necrotic", "monster", "organs"].some((value) => theme.includes(value))
+                                    ? m.freshBlood
+                                    : ["gold", "royal", "sun", "celestial", "jewels"].some((value) => theme.includes(value))
+                                      ? theme.includes("sun") ? m.sunGlow : m.gold
+                                      : ["wood", "rustic", "domestic", "camp", "barrels", "timber"].some((value) => theme.includes(value))
+                                        ? m.wood
+                                        : theme.includes("ceramic") || theme.includes("mosaic")
+                                          ? m.ceramic
+                                          : m.bronze;
+    const secondary =
+      accent === m.emberGlow || accent === m.freshBlood
+        ? m.darkStone
+        : accent === m.cyanGlow || accent === m.violetGlow
+          ? m.metal
+          : m.paleStone;
+    const archetype = asset.archetype;
+
+    if (asset.category === "furniture") {
+      if (archetype === "round-table") {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.15, 0.22, 0.42, 14), m.darkWood, [0, 0.22, 0]);
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.43, 0.43, 0.1, 24), m.wood, [0, 0.47, 0]);
+        for (let place = 0; place < 6; place += 1) {
+          const angle = (place / 6) * Math.PI * 2;
+          mesh("expansion-detail", () => new THREE.CylinderGeometry(0.065, 0.065, 0.018, 14), place % 2 ? m.gold : m.ceramic, [Math.sin(angle) * 0.28, 0.53, Math.cos(angle) * 0.28]);
+        }
+      } else if (["long-table", "desk", "workbench", "map-table", "restraint-table", "lectern"].includes(archetype)) {
+        const lectern = archetype === "lectern";
+        for (const x of [-0.28, 0.28]) box("expansion-base", [0.09, lectern ? 0.66 : 0.44, 0.42], m.darkWood, [x, (lectern ? 0.66 : 0.44) / 2, 0]);
+        box("expansion-primary", [lectern ? 0.58 : 0.82, 0.11, lectern ? 0.46 : 0.58], archetype === "restraint-table" ? m.darkStone : m.wood, [0, lectern ? 0.68 : 0.5, 0], [lectern ? -0.28 : 0, 0, 0]);
+        if (archetype === "map-table") {
+          box("expansion-detail", [0.64, 0.018, 0.42], m.paper, [0, 0.565, 0]);
+          for (const marker of [-0.2, 0, 0.2]) mesh("map-marker", () => new THREE.ConeGeometry(0.035, 0.09, 6), m.redCloth, [marker, 0.62, marker * 0.5]);
+        } else if (archetype === "workbench") {
+          for (const x of [-0.25, 0, 0.25]) mesh("expansion-detail", () => new THREE.CylinderGeometry(0.045, 0.065, 0.18 + (x === 0 ? 0.08 : 0), 12), x === 0 ? accent : m.glass, [x, 0.65, 0]);
+        } else if (archetype === "restraint-table") {
+          for (const x of [-0.25, 0.25]) mesh("expansion-detail", () => new THREE.TorusGeometry(0.08, 0.02, 8, 14), m.metal, [x, 0.58, 0], [Math.PI / 2, 0, 0]);
+        } else {
+          box("expansion-detail", [0.28, 0.025, 0.22], m.paper, [0.08, lectern ? 0.76 : 0.57, -0.03], [lectern ? -0.28 : 0, 0, 0]);
+        }
+      } else if (["high-chair", "chair", "stool", "armchair", "pew"].includes(archetype)) {
+        const wide = archetype === "pew";
+        const width = wide ? 0.86 : 0.48;
+        box("expansion-primary", [width, 0.11, wide ? 0.34 : 0.42], archetype === "armchair" ? m.redCloth : m.wood, [0, 0.36, 0]);
+        for (const x of wide ? [-0.36, 0.36] : [-0.17, 0.17]) box("expansion-base", [0.075, 0.36, 0.26], m.darkWood, [x, 0.18, 0]);
+        if (archetype !== "stool") box("expansion-detail", [width, archetype === "high-chair" ? 0.68 : 0.48, 0.075], archetype === "armchair" ? m.redCloth : m.wood, [0, archetype === "high-chair" ? 0.68 : 0.57, 0.17]);
+        else mesh("expansion-detail", () => new THREE.TorusGeometry(0.17, 0.025, 8, 18), m.bronze, [0, 0.24, 0], [Math.PI / 2, 0, 0]);
+      } else if (["bunk-bed", "canopy-bed", "bedroll"].includes(archetype)) {
+        const bedroll = archetype === "bedroll";
+        box("expansion-base", [0.56, bedroll ? 0.08 : 0.18, 0.9], bedroll ? m.leather : m.darkWood, [0, bedroll ? 0.06 : 0.12, 0]);
+        box("expansion-primary", [0.5, 0.12, 0.82], archetype === "canopy-bed" ? m.redCloth : m.blueCloth, [0, bedroll ? 0.13 : 0.26, 0]);
+        box("expansion-detail", [0.34, 0.08, 0.2], m.linen, [0, bedroll ? 0.2 : 0.36, 0.29]);
+        if (!bedroll) for (const [x, z] of [[-0.25, -0.4], [0.25, -0.4], [-0.25, 0.4], [0.25, 0.4]] as const) box("bed-post", [0.045, archetype === "canopy-bed" ? 1.0 : 0.56, 0.045], m.bronze, [x, archetype === "canopy-bed" ? 0.5 : 0.28, z]);
+        if (archetype === "bunk-bed") box("upper-bunk", [0.5, 0.12, 0.82], m.green, [0, 0.72, 0]);
+      } else if (["wardrobe", "cabinet", "bottle-shelf", "scroll-rack", "drawers"].includes(archetype)) {
+        box("expansion-base", [0.72, 0.86, 0.3], m.darkWood, [0, 0.43, 0.12]);
+        for (const y of [0.2, 0.43, 0.66]) box("expansion-primary", [0.66, 0.045, 0.34], m.wood, [0, y, 0]);
+        for (const x of [-0.22, 0, 0.22]) {
+          const material = archetype === "bottle-shelf" ? (x === 0 ? accent : m.glass) : archetype === "scroll-rack" ? m.paper : m.bronze;
+          mesh("expansion-detail", () => archetype === "scroll-rack" ? new THREE.CylinderGeometry(0.035, 0.035, 0.24, 10) : new THREE.CylinderGeometry(0.045, 0.065, 0.18, 10), material, [x, 0.55 + (x === 0 ? 0.08 : 0), -0.1], archetype === "scroll-rack" ? [0, 0, Math.PI / 2] : [0, 0, 0]);
+        }
+      } else if (archetype === "screen") {
+        for (const x of [-0.3, 0, 0.3]) box(x === 0 ? "expansion-primary" : "expansion-base", [0.28, 0.82, 0.055], x === 0 ? m.redCloth : m.wood, [x, 0.42, Math.abs(x) * 0.16], [0, -x * 0.7, 0]);
+        for (const x of [-0.15, 0.15]) mesh("expansion-detail", () => new THREE.CylinderGeometry(0.018, 0.018, 0.78, 8), m.bronze, [x, 0.42, 0.05]);
+      } else if (archetype === "washstand") {
+        for (const [x, z] of [[-0.25, -0.18], [0.25, -0.18], [-0.25, 0.18], [0.25, 0.18]] as const) {
+          box("expansion-base", [0.06, 0.44, 0.06], m.darkWood, [x, 0.22, z]);
+        }
+        box("expansion-primary", [0.64, 0.09, 0.5], m.wood, [0, 0.47, 0]);
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.2, 0.045, 10, 24), m.ceramic, [0, 0.54, 0], [Math.PI / 2, 0, 0]);
+        mesh("washbasin-water", () => new THREE.CircleGeometry(0.16, 24), m.water, [0, 0.545, 0], [-Math.PI / 2, 0, 0]);
+        mesh("washstand-pitcher", () => new THREE.CylinderGeometry(0.075, 0.11, 0.25, 14), m.ceramic, [0.21, 0.66, 0.05]);
+      } else if (archetype === "torture-rack") {
+        for (const x of [-0.36, 0.36]) box("expansion-base", [0.08, 0.18, 0.96], m.darkWood, [x, 0.13, 0]);
+        for (const z of [-0.42, 0.42]) box("rack-crossbeam", [0.8, 0.16, 0.08], m.wood, [0, 0.14, z]);
+        box("expansion-primary", [0.62, 0.07, 0.72], m.leather, [0, 0.25, 0]);
+        for (const z of [-0.3, 0.3]) for (const x of [-0.24, 0.24]) {
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.07, 0.018, 8, 16), m.metal, [x, 0.32, z], [Math.PI / 2, 0, 0]);
+        }
+        mesh("rack-crank", () => new THREE.CylinderGeometry(0.08, 0.08, 0.32, 12), m.bronze, [0.48, 0.2, 0.36], [0, 0, Math.PI / 2]);
+      } else {
+        box("expansion-base", [0.82, 0.12, 0.48], m.darkWood, [0, 0.16, 0]);
+        for (const x of [-0.32, 0.32]) mesh("expansion-primary", () => new THREE.CylinderGeometry(0.12, 0.12, 0.62, 14), m.wood, [x, 0.28, 0], [0, 0, Math.PI / 2]);
+        for (const x of [-0.25, 0.25]) mesh("expansion-detail", () => new THREE.TorusGeometry(0.09, 0.022, 8, 16), m.metal, [x, 0.38, 0], [Math.PI / 2, 0, 0]);
+      }
+    } else if (asset.category === "treasure") {
+      if (["chest", "magic-box", "casket", "mimic", "lockbox"].includes(archetype)) {
+        const shellMaterial = theme === "iron" || archetype === "lockbox" ? m.metal : m.darkWood;
+        box("expansion-base", [0.62, 0.3, 0.44], shellMaterial, [0, 0.17, 0]);
+        box("expansion-primary", [0.64, 0.18, 0.46], archetype === "magic-box" ? m.violetGlow : shellMaterial, [0, 0.42, 0], [-0.12, 0, 0]);
+        box("expansion-detail", [0.12, 0.15, 0.05], accent, [0, 0.3, -0.24]);
+        for (const x of [-0.27, 0.27]) box("chest-band", [0.055, 0.48, 0.47], archetype === "casket" ? m.gold : m.bronze, [x, 0.26, 0]);
+        if (archetype === "casket") for (const x of [-0.2, 0, 0.2]) mesh("casket-jewel", () => new THREE.OctahedronGeometry(0.045), x === 0 ? m.rubyGlow : m.amethystGlow, [x, 0.48, -0.22]);
+        if (archetype === "mimic") {
+          for (const x of [-0.22, -0.08, 0.08, 0.22]) mesh("mimic-tooth", () => new THREE.ConeGeometry(0.035, 0.13, 5), m.bone, [x, 0.39, -0.24], [Math.PI / 2, 0, 0]);
+          for (const x of [-0.16, 0.16]) mesh("mimic-eye", () => new THREE.SphereGeometry(0.055, 10, 8), m.freshBlood, [x, 0.54, -0.2]);
+        }
+      } else if (["gem-pile", "ingots", "collection", "jewelry-tray", "pack-pile", "deposit-boxes"].includes(archetype)) {
+        box("expansion-base", [0.72, 0.09, 0.52], m.darkStone, [0, 0.05, 0]);
+        for (let item = 0; item < 9; item += 1) {
+          const angle = item * 2.1;
+          const geometryFactory = archetype === "ingots" || archetype === "deposit-boxes"
+            ? () => new THREE.BoxGeometry(0.18, 0.08, 0.1)
+            : () => new THREE.OctahedronGeometry(0.08 + (item % 3) * 0.018);
+          mesh(item === 0 ? "expansion-primary" : "treasure-piece", geometryFactory, item % 2 ? accent : m.gold, [Math.sin(angle) * 0.27, 0.12 + (item % 3) * 0.055, Math.cos(angle) * 0.2], [item * 0.15, angle, 0]);
+        }
+        mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.11), m.violetGlow, [0.05, 0.3, 0]);
+      } else if (archetype === "weapon-display") {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.38, 0.2, 10), m.darkStone, [0, 0.1, 0]);
+        segment("expansion-primary", [0, 0.23, 0], [0, 0.88, 0], 0.035, m.silver, 10);
+        mesh("sword-tip", () => new THREE.ConeGeometry(0.08, 0.2, 4), m.silver, [0, 0.98, 0]);
+        box("expansion-detail", [0.34, 0.055, 0.07], m.gold, [0, 0.36, 0]);
+        box("sword-grip", [0.07, 0.2, 0.07], m.leather, [0, 0.22, 0]);
+        mesh("sword-aura", () => new THREE.TorusGeometry(0.23, 0.018, 8, 24), m.violetGlow, [0, 0.62, 0]);
+      } else if (archetype === "shield-display") {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.28, 0.34, 0.18, 10), m.darkStone, [0, 0.09, 0]);
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.3, 0.3, 0.075, 18), m.metal, [0, 0.52, 0], [Math.PI / 2, 0, 0]);
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.09, 12, 9), m.gold, [0, 0.52, -0.055]);
+        for (const angle of [0, Math.PI / 2]) box("shield-brace", [0.04, 0.52, 0.04], m.redCloth, [0, 0.52, -0.06], [0, 0, angle]);
+      } else if (archetype === "armor-display") {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.16, 12), m.darkStone, [0, 0.08, 0]);
+        box("expansion-primary", [0.38, 0.46, 0.22], m.metal, [0, 0.52, 0]);
+        mesh("armor-helmet", () => new THREE.SphereGeometry(0.15, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), m.silver, [0, 0.87, 0]);
+        for (const x of [-0.25, 0.25]) mesh("expansion-detail", () => new THREE.SphereGeometry(0.13, 12, 9, 0, Math.PI * 2, 0, Math.PI / 2), m.bronze, [x, 0.68, 0]);
+        box("armor-tabard", [0.25, 0.38, 0.025], m.redCloth, [0, 0.43, -0.13]);
+      } else if (["scroll-bundle", "map-tube"].includes(archetype)) {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.28, 0.34, 0.14, 12), m.darkStone, [0, 0.07, 0]);
+        for (let roll = 0; roll < 6; roll += 1) {
+          const angle = (roll / 6) * Math.PI * 2;
+          mesh(roll === 0 ? "expansion-primary" : "scroll-roll", () => new THREE.CylinderGeometry(0.055, 0.055, archetype === "map-tube" ? 0.58 : 0.34, 12), archetype === "map-tube" ? m.leather : m.paper, [Math.sin(angle) * 0.17, 0.2 + (roll % 2) * 0.07, Math.cos(angle) * 0.15], [0, 0, Math.PI / 2 + angle * 0.15]);
+        }
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.12, 0.02, 8, 18), m.redCloth, [0, 0.25, 0], [Math.PI / 2, 0, 0]);
+      } else if (archetype === "potion-cache") {
+        box("expansion-base", [0.7, 0.08, 0.5], m.darkWood, [0, 0.04, 0]);
+        for (let bottle = 0; bottle < 7; bottle += 1) {
+          const x = -0.24 + (bottle % 4) * 0.16;
+          const z = bottle < 4 ? -0.11 : 0.12;
+          mesh(bottle === 0 ? "expansion-primary" : "potion-bottle", () => new THREE.SphereGeometry(0.065, 12, 9), bottle % 3 === 0 ? m.rubyGlow : bottle % 3 === 1 ? m.cyanGlow : m.acid, [x, 0.16, z]);
+          mesh("bottle-neck", () => new THREE.CylinderGeometry(0.024, 0.03, 0.12, 10), m.glass, [x, 0.25, z]);
+        }
+        box("expansion-detail", [0.64, 0.04, 0.045], m.bronze, [0, 0.12, -0.25]);
+      } else if (archetype === "book-display") {
+        box("expansion-base", [0.72, 0.11, 0.48], m.darkWood, [0, 0.06, 0]);
+        for (let book = 0; book < 5; book += 1) box(book === 0 ? "expansion-primary" : "rare-book", [0.42 - book * 0.035, 0.075, 0.3], [m.redCloth, m.blueCloth, m.green, m.leather, m.violetGlow][book], [0, 0.15 + book * 0.075, 0], [0, book * 0.08 - 0.14, 0]);
+        for (const x of [-0.22, 0.22]) mesh("expansion-detail", () => new THREE.CylinderGeometry(0.025, 0.025, 0.34, 10), m.gold, [x, 0.25, 0], [0, 0, Math.PI / 2]);
+      } else if (archetype === "offering-bowl") {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.16, 14), m.darkStone, [0, 0.08, 0]);
+        mesh("expansion-primary", () => new THREE.SphereGeometry(0.25, 18, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), m.gold, [0, 0.3, 0], [Math.PI, 0, 0]);
+        for (const [x, z] of [[-0.1, 0], [0.1, 0], [0, 0.1]] as const) mesh("expansion-detail", () => new THREE.SphereGeometry(0.07, 10, 8), x === 0 ? m.rubyGlow : m.gold, [x, 0.38, z]);
+      } else if (["egg", "idol-display", "display"].includes(archetype)) {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.28, 0.36, 0.22, 12), m.darkStone, [0, 0.11, 0]);
+        if (archetype === "egg") {
+          mesh("expansion-primary", () => new THREE.SphereGeometry(0.22, 18, 13), accent, [0, 0.48, 0], [0, 0.12, 0], [0.85, 1.35, 0.85]);
+          for (const angle of [0, 1.25, 2.5, 3.75, 5]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.035, 0.11, 5), m.gold, [Math.sin(angle) * 0.16, 0.47 + Math.cos(angle) * 0.08, Math.cos(angle) * 0.13], [Math.PI / 2, angle, 0]);
+        } else {
+          mesh("expansion-primary", () => new THREE.TorusGeometry(0.18, 0.055, 9, 24), m.gold, [0, 0.5, 0]);
+          for (let point = 0; point < 5; point += 1) mesh("expansion-detail", () => new THREE.ConeGeometry(0.055, 0.22, 5), point % 2 ? m.rubyGlow : m.gold, [-0.22 + point * 0.11, 0.69 + (point % 2) * 0.04, 0]);
+        }
+      } else {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.28, 0.36, 0.22, 12), m.darkStone, [0, 0.11, 0]);
+        const primaryGeometry = ["egg", "idol-display", "crown-display"].includes(archetype)
+          ? () => new THREE.OctahedronGeometry(0.22, 1)
+          : ["weapon-display", "shield-display"].includes(archetype)
+            ? () => new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16)
+            : () => new THREE.BoxGeometry(0.38, 0.46, 0.22);
+        mesh("expansion-primary", primaryGeometry, accent, [0, 0.47, 0]);
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.24, 0.025, 8, 22), m.gold, [0, 0.47, 0], [Math.PI / 2, 0, 0]);
+      }
+    } else if (asset.category === "altars") {
+      mesh("expansion-base", () => new THREE.CylinderGeometry(0.38, 0.46, 0.16, archetype === "monolith" ? 8 : 16), m.darkStone, [0, 0.08, 0]);
+      if (["basin-shrine", "pool-shrine"].includes(archetype)) {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.31, 0.36, 0.18, 18), secondary, [0, 0.22, 0]);
+        mesh("expansion-detail", () => new THREE.CylinderGeometry(0.26, 0.26, 0.035, 18), theme.includes("water") || theme.includes("sea") ? m.water : accent, [0, 0.325, 0]);
+      } else if (["monolith", "effigy-altar", "portrait-shrine"].includes(archetype)) {
+        mesh("expansion-primary", () => new THREE.DodecahedronGeometry(0.3, 0), secondary, [0, 0.48, 0], [0, variant * 0.2, 0], [0.72, 1.45, 0.58]);
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.14, 0.025, 8, 20), accent, [0, 0.53, -0.19]);
+        if (theme === "dragon") {
+          for (const side of [-1, 1]) {
+            mesh("dragon-wing", () => new THREE.ConeGeometry(0.15, 0.38, 3), m.rubyGlow, [side * 0.28, 0.65, 0], [0, 0, side * 0.72]);
+            mesh("dragon-horn", () => new THREE.ConeGeometry(0.035, 0.2, 7), m.bone, [side * 0.1, 0.83, -0.03], [0, 0, side * 0.35]);
+          }
+        } else if (theme === "serpent") {
+          for (const y of [0.28, 0.42, 0.56, 0.7]) mesh("serpent-coil", () => new THREE.TorusGeometry(0.22 - y * 0.08, 0.035, 8, 20), m.acid, [0, y, 0], [Math.PI / 2, y * 2.4, 0]);
+          mesh("serpent-head", () => new THREE.SphereGeometry(0.1, 12, 8), m.green, [0.13, 0.78, 0]);
+        } else if (theme === "spider") {
+          mesh("spider-abdomen", () => new THREE.SphereGeometry(0.15, 12, 9), m.black, [0, 0.58, -0.13]);
+          for (const side of [-1, 1]) for (let leg = 0; leg < 4; leg += 1) segment("spider-leg", [side * 0.08, 0.58, 0], [side * (0.32 + leg * 0.02), 0.4 + leg * 0.07, -0.12 + leg * 0.08], 0.018, m.black, 7);
+        } else if (archetype === "portrait-shrine") {
+          box("ancestor-frame", [0.38, 0.48, 0.05], m.gold, [0, 0.56, -0.22]);
+          mesh("ancestor-face", () => new THREE.SphereGeometry(0.11, 12, 9), m.bone, [0, 0.58, -0.26], [0, 0, 0], [0.8, 1.1, 0.45]);
+        }
+      } else if (archetype === "portal-dais") {
+        mesh("expansion-primary", () => new THREE.TorusGeometry(0.3, 0.065, 10, 30), accent, [0, 0.42, 0]);
+        mesh("expansion-detail", () => new THREE.CircleGeometry(0.25, 24), m.cyanGlow, [0, 0.42, -0.01]);
+      } else if (archetype === "hanging-shrine") {
+        box("expansion-primary", [0.72, 0.12, 0.38], m.wood, [0, 0.42, 0]);
+        for (const x of [-0.24, -0.08, 0.08, 0.24]) {
+          segment("wind-chime-string", [x, 0.4, 0], [x, 0.18 + Math.abs(x) * 0.2, 0], 0.008, m.linen, 6);
+          mesh("expansion-detail", () => new THREE.CylinderGeometry(0.025, 0.045, 0.24, 10), x < 0 ? m.silver : m.bronze, [x, 0.15, 0]);
+        }
+      } else if (archetype === "nature-shrine") {
+        box("expansion-primary", [0.68, 0.16, 0.48], m.paleStone, [0, 0.25, 0]);
+        for (let flower = 0; flower < 7; flower += 1) {
+          const angle = (flower / 7) * Math.PI * 2;
+          segment("flower-stem", [Math.sin(angle) * 0.25, 0.28, Math.cos(angle) * 0.18], [Math.sin(angle) * 0.3, 0.52 + (flower % 2) * 0.08, Math.cos(angle) * 0.2], 0.012, m.green, 7);
+          mesh("expansion-detail", () => new THREE.SphereGeometry(0.055, 10, 8), flower % 2 ? m.amethystGlow : m.opalGlow, [Math.sin(angle) * 0.3, 0.55 + (flower % 2) * 0.08, Math.cos(angle) * 0.2], [0, 0, 0], [1.25, 0.55, 1.25]);
+        }
+      } else if (archetype === "reliquary-shrine") {
+        box("expansion-primary", [0.56, 0.18, 0.42], m.paleStone, [0, 0.25, 0]);
+        box("reliquary-glass", [0.34, 0.4, 0.28], m.glass, [0, 0.55, 0]);
+        mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.11), m.sunGlow, [0, 0.56, -0.16]);
+        for (const x of [-0.18, 0.18]) box("reliquary-frame", [0.025, 0.44, 0.32], m.gold, [x, 0.55, 0]);
+      } else if (archetype === "weapon-altar") {
+        box("expansion-primary", [0.72, 0.18, 0.52], m.darkStone, [0, 0.26, 0]);
+        for (const rotation of [-0.58, 0.58]) {
+          segment("expansion-detail", [-Math.sin(rotation) * 0.26, 0.42, 0], [Math.sin(rotation) * 0.26, 0.82, 0], 0.025, m.silver, 9);
+          box("weapon-altar-hilt", [0.2, 0.035, 0.05], m.gold, [Math.sin(rotation) * 0.17, 0.69, 0], [0, 0, rotation]);
+        }
+      } else if (archetype === "offering-shrine") {
+        box("expansion-primary", [0.72, 0.18, 0.52], m.paleStone, [0, 0.26, 0]);
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.2, 16, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), m.bronze, [0, 0.43, 0], [Math.PI, 0, 0]);
+        for (const [x, z] of [[-0.16, 0.08], [0.16, 0.08], [0, -0.08]] as const) mesh("harvest-offering", () => new THREE.SphereGeometry(0.07, 10, 8), x === 0 ? m.gold : m.green, [x, 0.49, z]);
+      } else {
+        box("expansion-primary", [0.72, 0.18, 0.52], secondary, [0, 0.26, 0]);
+        mesh("expansion-detail", () => archetype === "flame-shrine" || archetype === "forge-shrine" ? new THREE.ConeGeometry(0.15, 0.38, 10) : new THREE.TorusGeometry(0.17, 0.028, 8, 22), accent, [0, 0.48, 0], archetype === "flame-shrine" || archetype === "forge-shrine" ? [0, 0, 0] : [Math.PI / 2, 0, 0]);
+        for (const x of [-0.24, 0.24]) mesh("altar-offering", () => new THREE.OctahedronGeometry(0.07), x < 0 ? m.gold : accent, [x, 0.42, 0.1]);
+      }
+      group.userData.glow = { color: (accent as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0x8c6cff, intensity: 1.2, distance: 3.4 };
+    } else if (asset.category === "gore") {
+      if (archetype.includes("decal") || archetype === "ritual-decal") {
+        if (archetype === "footprint-decal") {
+          mesh("expansion-base", () => new THREE.CircleGeometry(0.085, 14), m.blood, [-0.16, 0.02, -0.25], [-Math.PI / 2, 0, -0.22], [0.62, 1.55, 1]);
+          for (let step = 0; step < 5; step += 1) {
+            const side = step % 2 ? 1 : -1;
+            mesh(step === 0 ? "expansion-primary" : "blood-footprint", () => new THREE.CircleGeometry(0.08, 14), step % 3 ? m.blood : m.freshBlood, [side * 0.13, 0.021, -0.2 + step * 0.12], [-Math.PI / 2, 0, side * 0.24], [0.58, 1.5, 1]);
+          }
+          for (const toe of [-0.04, 0, 0.04]) mesh("expansion-detail", () => new THREE.CircleGeometry(0.018, 9), m.freshBlood, [-0.13 + toe, 0.022, 0.35], [-Math.PI / 2, 0, 0]);
+        } else if (archetype === "handprint-decal") {
+          mesh("expansion-base", () => new THREE.CircleGeometry(0.14, 16), m.blood, [0, 0.02, 0], [-Math.PI / 2, 0, 0], [0.85, 1.1, 1]);
+          for (let finger = 0; finger < 5; finger += 1) {
+            mesh(finger === 0 ? "expansion-primary" : "blood-finger", () => new THREE.CircleGeometry(0.045, 12), m.freshBlood, [-0.12 + finger * 0.06, 0.021, 0.16 + Math.abs(finger - 2) * -0.02], [-Math.PI / 2, 0, 0], [0.62, 1.7, 1]);
+          }
+          mesh("expansion-detail", () => new THREE.CircleGeometry(0.09, 14), m.freshBlood, [0, 0.022, -0.1], [-Math.PI / 2, 0, 0], [0.6, 1.8, 1]);
+        } else {
+          const wallDecal = archetype === "wall-decal";
+          mesh("expansion-base", () => new THREE.CircleGeometry(0.4, 28), m.blood, wallDecal ? [0, 0.42, 0.22] : [0, 0.018, 0], wallDecal ? [0, Math.PI, 0] : [-Math.PI / 2, 0, variant * 0.2], [archetype === "drag-decal" ? 1.6 : 1, archetype === "spray-decal" ? 0.45 : 0.82, 1]);
+          mesh("expansion-primary", () => new THREE.CircleGeometry(0.22, 20), m.freshBlood, wallDecal ? [-0.08, 0.44, 0.215] : [-0.08, 0.021, 0.03], wallDecal ? [0, Math.PI, 0] : [-Math.PI / 2, 0, 0], [1.3, 0.45, 1]);
+          for (const offset of [-0.32, 0.3]) mesh("expansion-detail", () => new THREE.CircleGeometry(0.065, 12), offset < 0 ? m.blood : m.freshBlood, wallDecal ? [offset, 0.42 + offset * 0.4, 0.21] : [offset, 0.022, offset * 0.4], wallDecal ? [0, Math.PI, 0] : [-Math.PI / 2, 0, 0]);
+          if (archetype === "ritual-decal") mesh("ritual-ring", () => new THREE.TorusGeometry(0.34, 0.025, 8, 28), m.violetGlow, [0, 0.03, 0], [Math.PI / 2, 0, 0]);
+        }
+      } else if (["body-part", "remains", "bone-display", "gore-pile"].includes(archetype)) {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.06, 18), m.blood, [0, 0.03, 0]);
+        if (theme === "head" || theme === "skulls") {
+          const skullPositions = theme === "skulls"
+            ? [[-0.25, 0.15, 0], [0, 0.17, -0.02], [0.25, 0.15, 0]] as const
+            : [[0, 0.16, 0]] as const;
+          skullPositions.forEach((position, skullIndex) => {
+            addSkull(`expansion-${skullIndex}`, [...position], skullIndex === 1 ? 1.08 : 1.0);
+          });
+          const primarySkull = group.getObjectByName("expansion-0-skull");
+          if (primarySkull) primarySkull.name = "expansion-primary";
+        } else if (theme === "arm") {
+          segment("expansion-primary", [-0.3, 0.11, 0], [0.06, 0.14, 0.04], 0.065, m.freshBlood, 12);
+          segment("severed-forearm", [0.06, 0.14, 0.04], [0.33, 0.1, -0.04], 0.05, m.bone, 11);
+          mesh("severed-hand", () => new THREE.SphereGeometry(0.075, 12, 9), m.freshBlood, [0.37, 0.1, -0.05], [0, 0, 0], [1.2, 0.45, 0.8]);
+          for (let finger = 0; finger < 4; finger += 1) segment("expansion-detail", [0.39, 0.1, -0.1 + finger * 0.035], [0.5, 0.09, -0.11 + finger * 0.04], 0.01, m.bone, 7);
+        } else if (theme === "legs") {
+          for (const side of [-1, 1]) {
+            segment(side < 0 ? "expansion-primary" : "severed-leg", [-0.3, 0.12, side * 0.11], [0.08, 0.1, side * 0.08], 0.075, m.freshBlood, 12);
+            segment("severed-shin", [0.08, 0.1, side * 0.08], [0.36, 0.08, side * 0.14], 0.055, m.bone, 11);
+            box("expansion-detail", [0.18, 0.07, 0.11], m.darkWood, [0.44, 0.07, side * 0.14]);
+          }
+        } else if (theme === "ribs") {
+          segment("expansion-primary", [-0.36, 0.09, 0], [0.36, 0.09, 0], 0.025, m.bone, 10);
+          for (const x of [-0.24, -0.12, 0, 0.12, 0.24]) mesh("expansion-detail", () => new THREE.TorusGeometry(0.13, 0.018, 8, 18, Math.PI), m.bone, [x, 0.11, 0], [Math.PI / 2, 0, Math.PI / 2]);
+        } else if (theme === "organs") {
+          for (let organ = 0; organ < 8; organ += 1) {
+            const angle = organ * 1.7;
+            mesh(organ === 0 ? "expansion-primary" : "organ", () => new THREE.SphereGeometry(0.09 + (organ % 3) * 0.025, 12, 9), organ % 2 ? m.freshBlood : m.blood, [Math.sin(angle) * 0.2, 0.11 + (organ % 3) * 0.035, Math.cos(angle) * 0.17], [0, angle, 0], [1.4, 0.8, 0.9]);
+          }
+          mesh("expansion-detail", () => new THREE.TorusKnotGeometry(0.12, 0.018, 40, 7, 2, 3), m.freshBlood, [0, 0.2, 0]);
+        } else for (let part = 0; part < 6; part += 1) {
+          const angle = part * 1.17;
+          segment(part === 0 ? "expansion-primary" : "gore-bone", [Math.sin(angle) * 0.12, 0.08, Math.cos(angle) * 0.12], [Math.sin(angle) * 0.32, 0.1, Math.cos(angle) * 0.28], 0.035, theme === "organs" ? m.freshBlood : m.bone, 10);
+        }
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.09, 12, 9), theme === "organs" ? m.freshBlood : accent, [0.12, 0.15, -0.08]);
+      } else if (["corpse", "displayed-corpse", "carcass"].includes(archetype)) {
+        box("expansion-base", [0.58, 0.06, 0.34], m.blood, [0, 0.03, 0]);
+        box("expansion-primary", [0.42, 0.15, archetype === "carcass" ? 0.46 : 0.3], theme === "frozen" ? m.cyanGlow : theme === "burned" ? m.black : m.redCloth, [0, 0.14, 0]);
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.11, 14, 10), theme === "monster" ? m.green : m.bone, [-0.32, 0.13, 0]);
+        for (const side of [-1, 1]) segment("corpse-limb", [0.05, 0.1, side * 0.14], [0.38, 0.07, side * 0.25], 0.045, theme === "cocoon" ? m.linen : m.bone, 10);
+        if (["chains", "hanging", "impaled"].includes(theme)) segment("display-support", [-0.42, 0.08, 0], [0.42, 0.5, 0], 0.025, theme === "impaled" ? m.wood : m.metal, 10);
+      } else {
+        mesh("expansion-base", () => new THREE.TorusGeometry(0.28, 0.025, 8, 24), m.metal, [0, 0.22, 0]);
+        for (const x of [-0.24, 0, 0.24]) segment(x === 0 ? "expansion-primary" : "hook-chain", [x, 0.15, 0], [x, 0.66, 0], 0.018, m.metal, 8);
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.08, 0.02, 7, 14, Math.PI), m.blood, [0, 0.08, 0], [0, 0, Math.PI]);
+      }
+    } else if (asset.category === "crystals") {
+      mesh("expansion-base", () => new THREE.CylinderGeometry(0.32, 0.4, 0.11, 10), m.darkStone, [0, 0.055, 0]);
+      if (["arch", "bridge", "throne", "cage", "tree"].includes(archetype)) {
+        if (archetype === "arch") {
+          for (const x of [-0.3, 0.3]) mesh("expansion-primary", () => new THREE.ConeGeometry(0.1, 0.72, 7), accent, [x, 0.36, 0]);
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.3, 0.075, 8, 24, Math.PI), accent, [0, 0.68, 0]);
+        } else if (archetype === "bridge") {
+          for (let plank = -2; plank <= 2; plank += 1) box(plank === 0 ? "expansion-primary" : "crystal-bridge-slab", [0.82, 0.08, 0.16], plank % 2 ? m.cyanGlow : accent, [0, 0.1, plank * 0.17]);
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.38, 0.025, 8, 24), m.violetGlow, [0, 0.18, 0], [Math.PI / 2, 0, 0], [1.3, 1, 0.8]);
+        } else if (archetype === "throne") {
+          box("expansion-primary", [0.48, 0.2, 0.44], accent, [0, 0.24, 0]);
+          for (const x of [-0.25, 0, 0.25]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.11, 0.78 - Math.abs(x) * 0.5, 7), x === 0 ? m.cyanGlow : accent, [x, 0.65, 0.18]);
+        } else if (archetype === "tree") {
+          segment("expansion-primary", [0, 0.1, 0], [0, 0.78, 0], 0.1, accent, 8);
+          for (const angle of [0, 1.25, 2.5, 3.75, 5]) segment("expansion-detail", [0, 0.55, 0], [Math.sin(angle) * 0.38, 0.92, Math.cos(angle) * 0.38], 0.05, angle > 3 ? m.violetGlow : m.cyanGlow, 7);
+        } else {
+          for (let bar = 0; bar < 8; bar += 1) {
+            const angle = (bar / 8) * Math.PI * 2;
+            mesh(bar === 0 ? "expansion-primary" : "crystal-cage-bar", () => new THREE.ConeGeometry(0.055, 0.78, 7), accent, [Math.sin(angle) * 0.28, 0.42, Math.cos(angle) * 0.28]);
+          }
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.29, 0.04, 8, 24), m.metal, [0, 0.76, 0], [Math.PI / 2, 0, 0]);
+        }
+      } else if (archetype === "egg") {
+        mesh("expansion-primary", () => new THREE.SphereGeometry(0.25, 18, 14), accent, [0, 0.4, 0], [0, variant * 0.17, 0], [0.78, 1.35, 0.78]);
+        for (const angle of [0, 1.25, 2.5, 3.75, 5]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.045, 0.16, 6), m.cyanGlow, [Math.sin(angle) * 0.19, 0.38 + Math.cos(angle) * 0.11, Math.cos(angle) * 0.16], [Math.PI / 2, angle, 0]);
+      } else if (archetype === "stalactites") {
+        for (let shard = 0; shard < 8; shard += 1) {
+          const angle = shard * 1.7;
+          const length = 0.28 + (shard % 4) * 0.1;
+          mesh(shard === 0 ? "expansion-primary" : "crystal-stalactite", () => new THREE.ConeGeometry(0.065 + (shard % 3) * 0.02, length, 7), shard % 2 ? accent : m.cyanGlow, [Math.sin(angle) * 0.3, 0.75 - length / 2, Math.cos(angle) * 0.25], [0, angle, Math.PI]);
+        }
+        mesh("expansion-detail", () => new THREE.CylinderGeometry(0.32, 0.38, 0.08, 10), m.darkStone, [0, 0.79, 0]);
+      } else if (["vein", "debris"].includes(archetype)) {
+        for (let shard = 0; shard < 9; shard += 1) {
+          const angle = shard * 1.7;
+          mesh(shard === 0 ? "expansion-primary" : "crystal-fragment", () => new THREE.ConeGeometry(0.06 + (shard % 3) * 0.025, 0.22 + (shard % 4) * 0.09, 7), shard % 2 ? accent : m.cyanGlow, [Math.sin(angle) * 0.31, 0.14 + (shard % 4) * 0.045, Math.cos(angle) * 0.27], [shard * 0.05, angle, 0]);
+        }
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.3, 0.025, 8, 24), m.violetGlow, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
+      } else {
+        const shardCount = archetype === "floating" ? 6 : 8;
+        for (let shard = 0; shard < shardCount; shard += 1) {
+          const angle = (shard / shardCount) * Math.PI * 2;
+          const height = 0.34 + (shard % 4) * 0.12;
+          const crystal = mesh(shard === 0 ? "expansion-primary" : "crystal-shard", () => archetype === "nodule-cluster" ? new THREE.OctahedronGeometry(0.12) : new THREE.ConeGeometry(0.085, height, 7), shard % 2 ? accent : m.cyanGlow, [Math.sin(angle) * 0.24, archetype === "floating" ? 0.48 + (shard % 3) * 0.12 : height / 2 + 0.08, Math.cos(angle) * 0.24], [0.12, angle, 0]);
+          if (archetype === "floating") context.animations.push({ object: crystal, kind: "crystal", phase: index + shard, baseY: crystal.position.y });
+        }
+        mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.11), m.violetGlow, [0, archetype === "floating" ? 0.72 : 0.22, 0]);
+      }
+      group.userData.glow = { color: (accent as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0x55e8e2, intensity: 1.6, distance: 4.2 };
+    } else if (asset.category === "decoration") {
+      if (["wall-hanging", "wall-display", "trophy", "wall-art", "wall-board", "wall-fixture"].includes(archetype)) {
+        box("expansion-base", [0.72, 0.62, 0.08], archetype === "wall-hanging" ? m.redCloth : m.darkWood, [0, 0.46, 0.2]);
+        if (theme === "shield") {
+          mesh("expansion-primary", () => new THREE.CylinderGeometry(0.2, 0.2, 0.055, 16), m.metal, [0, 0.48, 0.12], [Math.PI / 2, 0, 0]);
+          mesh("expansion-detail", () => new THREE.SphereGeometry(0.07, 10, 8), m.gold, [0, 0.48, 0.08]);
+        } else if (theme === "weapons") {
+          for (const rotation of [-0.62, 0.62]) {
+            segment("expansion-primary", [-Math.sin(rotation) * 0.24, 0.25, 0.1], [Math.sin(rotation) * 0.24, 0.73, 0.1], 0.022, m.silver, 9);
+            box("expansion-detail", [0.18, 0.035, 0.045], m.gold, [Math.sin(rotation) * 0.13, 0.62, 0.08], [0, 0, rotation]);
+          }
+        } else if (theme === "monster") {
+          mesh("expansion-primary", () => new THREE.SphereGeometry(0.19, 14, 10), m.green, [0, 0.5, 0.1], [0, 0, 0], [1.1, 0.9, 0.8]);
+          for (const x of [-0.14, 0.14]) {
+            mesh("expansion-detail", () => new THREE.ConeGeometry(0.045, 0.2, 7), m.bone, [x, 0.68, 0.1], [0, 0, x * 2]);
+            mesh("monster-eye", () => new THREE.SphereGeometry(0.035, 9, 7), m.rubyGlow, [x * 0.5, 0.53, 0.02]);
+          }
+        } else if (theme === "portrait") {
+          box("expansion-primary", [0.42, 0.48, 0.035], m.blueCloth, [0, 0.48, 0.12]);
+          mesh("portrait-face", () => new THREE.SphereGeometry(0.1, 12, 9), m.bone, [0, 0.53, 0.08], [0, 0, 0], [0.8, 1.1, 0.42]);
+          for (const x of [-0.23, 0.23]) box("expansion-detail", [0.045, 0.54, 0.06], m.gold, [x, 0.48, 0.09]);
+        } else if (theme === "map" || theme === "notices") {
+          box("expansion-primary", [0.54, 0.42, 0.025], m.paper, [0, 0.48, 0.12]);
+          for (let mark = 0; mark < 5; mark += 1) box("expansion-detail", [0.1 + (mark % 2) * 0.08, 0.018, 0.02], mark % 2 ? m.redCloth : m.bronze, [-0.16 + (mark % 3) * 0.16, 0.36 + Math.floor(mark / 3) * 0.18, 0.08], [0, 0, mark * 0.25]);
+        } else if (theme === "prison") {
+          for (const x of [-0.2, 0.2]) {
+            mesh("expansion-primary", () => new THREE.TorusGeometry(0.09, 0.022, 8, 16), m.metal, [x, 0.5, 0.1]);
+            segment("expansion-detail", [x, 0.41, 0.1], [x, 0.25, 0.1], 0.018, m.rust, 8);
+          }
+        } else {
+          box("expansion-primary", [0.56, 0.48, 0.035], m.redCloth, [0, 0.46, 0.12]);
+          for (const x of [-0.23, 0.23]) box("expansion-detail", [0.05, 0.5, 0.1], m.bronze, [x, 0.46, 0.14]);
+        }
+      } else if (archetype === "hanging") {
+        mesh("expansion-base", () => new THREE.TorusGeometry(0.28, 0.035, 8, 20), m.metal, [0, 0.82, 0], [Math.PI / 2, 0, 0]);
+        for (const x of [-0.25, -0.08, 0.08, 0.25]) {
+          segment(x === -0.25 ? "expansion-primary" : "hanging-chain", [x, 0.12, 0], [x, 0.82, 0], 0.018, m.metal, 8);
+          for (let link = 0; link < 5; link += 1) mesh("expansion-detail", () => new THREE.TorusGeometry(0.035, 0.01, 6, 12), m.rust, [x, 0.2 + link * 0.13, 0], [0, link % 2 ? Math.PI / 2 : 0, 0]);
+        }
+      } else if (archetype === "cage") {
+        mesh("expansion-base", () => new THREE.TorusGeometry(0.31, 0.035, 8, 22), m.metal, [0, 0.08, 0], [Math.PI / 2, 0, 0]);
+        for (let bar = 0; bar < 8; bar += 1) {
+          const angle = (bar / 8) * Math.PI * 2;
+          segment(bar === 0 ? "expansion-primary" : "cage-bar", [Math.sin(angle) * 0.28, 0.08, Math.cos(angle) * 0.28], [Math.sin(angle) * 0.23, 0.82, Math.cos(angle) * 0.23], 0.025, m.metal, 8);
+        }
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.24, 0.035, 8, 22), m.rust, [0, 0.82, 0], [Math.PI / 2, 0, 0]);
+      } else if (["tree", "organic-arch", "web"].includes(archetype)) {
+        if (archetype === "web") {
+          mesh("expansion-base", () => new THREE.TorusGeometry(0.36, 0.012, 8, 28), m.linen, [0, 0.4, 0]);
+          for (const angle of [0, Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) box("expansion-primary", [0.018, 0.72, 0.018], m.linen, [0, 0.4, 0], [0, 0, angle]);
+          mesh("expansion-detail", () => new THREE.SphereGeometry(0.075, 10, 8), m.black, [0.18, 0.32, -0.02]);
+        } else {
+          for (const x of archetype === "organic-arch" ? [-0.28, 0.28] : [0]) segment("expansion-base", [x, 0.04, 0], [x * 0.65, 0.78, 0], 0.09, m.darkWood, 9);
+          for (const angle of [0, 1.4, 2.8, 4.2]) segment("expansion-primary", [0, 0.5, 0], [Math.sin(angle) * 0.38, 0.9, Math.cos(angle) * 0.28], 0.045, m.wood, 8);
+          for (const angle of [0.4, 2.4, 4.4]) mesh("expansion-detail", () => new THREE.SphereGeometry(0.09, 10, 8), m.green, [Math.sin(angle) * 0.32, 0.72, Math.cos(angle) * 0.22]);
+        }
+      } else {
+        mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.09, 16), m.darkStone, [0, 0.045, 0]);
+        if (archetype === "coil") {
+          mesh("expansion-primary", () => new THREE.TorusKnotGeometry(0.18, 0.025, 72, 10, 2, 3), m.leather, [0, 0.16, 0], [Math.PI / 2, 0, 0], [1, 1, 0.28]);
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.24, 0.02, 8, 24), m.bronze, [0, 0.12, 0], [Math.PI / 2, 0, 0]);
+          return;
+        }
+        const count = 5 + variant;
+        for (let item = 0; item < count; item += 1) {
+          const angle = item * 1.9;
+          const geometryFactory = archetype === "container-cluster" || archetype === "cauldron"
+            ? () => new THREE.CylinderGeometry(0.1, 0.14, 0.28, 12)
+            : archetype === "paper-cluster"
+              ? () => new THREE.BoxGeometry(0.2, 0.025, 0.14)
+              : archetype === "tool-cluster"
+                ? () => new THREE.CylinderGeometry(0.025, 0.035, 0.36, 8)
+                : archetype === "wax-cluster"
+                  ? () => new THREE.CylinderGeometry(0.045, 0.06, 0.18 + (item % 3) * 0.08, 10)
+              : () => new THREE.DodecahedronGeometry(0.1, 0);
+          const material = archetype === "paper-cluster" ? (item % 2 ? m.paper : m.leather) : archetype === "tool-cluster" ? (item % 2 ? m.metal : m.wood) : archetype === "wax-cluster" ? m.linen : item % 2 ? accent : secondary;
+          mesh(item === 0 ? "expansion-primary" : "decoration-piece", geometryFactory, material, [Math.sin(angle) * 0.24, 0.11 + (item % 3) * 0.06, Math.cos(angle) * 0.22], [item * 0.2, angle, archetype === "tool-cluster" ? Math.PI / 2 : 0]);
+          if (archetype === "wax-cluster") mesh("wax-flame", () => new THREE.ConeGeometry(0.025, 0.08, 8), m.emberGlow, [Math.sin(angle) * 0.24, 0.25 + (item % 3) * 0.1, Math.cos(angle) * 0.22]);
+        }
+        mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.075), m.gold, [0.05, 0.28, -0.04]);
+      }
+    } else if (asset.category === "traps") {
+      box("expansion-base", [0.82, 0.055, 0.82], archetype === "pit" ? m.darkStone : m.metal, [0, 0.03, 0]);
+      if (archetype === "pit") {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.31, 0.35, 0.04, 24), theme === "open" ? m.black : m.wood, [0, 0.065, 0]);
+        for (let crack = 0; crack < 6; crack += 1) {
+          const angle = (crack / 6) * Math.PI * 2;
+          box("expansion-detail", [0.035, 0.025, 0.28], theme === "concealed" ? m.wood : m.darkStone, [Math.sin(angle) * 0.18, 0.09, Math.cos(angle) * 0.18], [0, angle, 0]);
+        }
+      } else if (["falling", "rolling", "swinging", "crusher"].includes(archetype)) {
+        const primaryFactory = theme === "boulder" ? () => new THREE.DodecahedronGeometry(0.34, 1) : theme === "axe" ? () => new THREE.ConeGeometry(0.18, 0.55, 4) : () => new THREE.BoxGeometry(0.58, 0.32, 0.4);
+        mesh("expansion-primary", primaryFactory, theme === "log" ? m.wood : m.stone, [0, 0.32, 0], [theme === "axe" ? Math.PI / 2 : 0, 0, variant * 0.1]);
+        segment("expansion-detail", [-0.36, 0.62, 0], [0.36, 0.62, 0], 0.025, m.metal, 9);
+      } else if (["projectile", "lock"].includes(archetype)) {
+        box("expansion-primary", [0.54, 0.38, 0.28], m.darkWood, [0, 0.24, 0.14]);
+        if (theme === "crossbow") {
+          segment("crossbow-stock", [0, 0.24, 0.15], [0, 0.24, -0.35], 0.035, m.wood, 9);
+          mesh("expansion-detail", () => new THREE.TorusGeometry(0.28, 0.025, 8, 20, Math.PI), m.metal, [0, 0.26, -0.18], [0, 0, Math.PI / 2]);
+          mesh("crossbow-bolt", () => new THREE.ConeGeometry(0.025, 0.5, 6), m.silver, [0, 0.28, -0.28], [Math.PI / 2, 0, 0]);
+        } else for (const x of [-0.18, 0, 0.18]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.035, 0.32, 6), theme === "needle" ? m.acid : m.metal, [x, 0.25, -0.18], [Math.PI / 2, 0, 0]);
+      } else if (archetype === "net") {
+        mesh("expansion-primary", () => new THREE.TorusGeometry(0.34, 0.02, 8, 24), m.leather, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
+        for (const offset of [-0.24, -0.12, 0, 0.12, 0.24]) {
+          segment("expansion-detail", [-0.3, 0.1, offset], [0.3, 0.1, offset], 0.009, m.linen, 6);
+          segment("net-rope", [offset, 0.1, -0.3], [offset, 0.1, 0.3], 0.009, m.linen, 6);
+        }
+        for (const [x, z] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]] as const) mesh("net-weight", () => new THREE.SphereGeometry(0.045, 9, 7), m.metal, [x, 0.09, z]);
+      } else if (["wire", "snare", "alarm", "jaw-trap"].includes(archetype)) {
+        mesh("expansion-primary", () => new THREE.TorusGeometry(archetype === "jaw-trap" ? 0.28 : 0.34, 0.025, 8, 24), archetype === "jaw-trap" ? m.metal : m.leather, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
+        for (const angle of [0, Math.PI / 2]) box("expansion-detail", [0.05, 0.12, 0.58], archetype === "jaw-trap" ? m.metal : m.leather, [0, 0.11, 0], [0, angle, 0]);
+        if (archetype === "jaw-trap") for (let tooth = 0; tooth < 12; tooth += 1) {
+          const angle = (tooth / 12) * Math.PI * 2;
+          mesh("bear-trap-tooth", () => new THREE.ConeGeometry(0.025, 0.12, 5), m.silver, [Math.sin(angle) * 0.27, 0.17, Math.cos(angle) * 0.27], [0, 0, angle]);
+        }
+        if (archetype === "wire") for (const z of [-0.24, 0.24]) segment("tripwire", [-0.4, 0.13, z], [0.4, 0.13, -z], 0.008, m.silver, 6);
+        if (archetype === "alarm") mesh("alarm-bell", () => new THREE.ConeGeometry(0.12, 0.2, 12), m.gold, [0.28, 0.24, 0]);
+      } else if (["jet", "gas-vent"].includes(archetype)) {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.24, 0.3, 0.12, 16), m.rust, [0, 0.1, 0]);
+        for (const [x, z] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]] as const) mesh("expansion-detail", () => new THREE.CylinderGeometry(0.045, 0.07, 0.18, 10), accent, [x, 0.18, z]);
+        group.userData.glow = { color: (accent as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0xff642e, intensity: 1.3, distance: 3.2 };
+      } else {
+        mesh("expansion-primary", () => new THREE.CircleGeometry(0.34, 28), accent, [0, 0.07, 0], [-Math.PI / 2, 0, 0]);
+        for (const angle of [0, Math.PI / 3, Math.PI * 2 / 3]) box("expansion-detail", [0.035, 0.02, 0.55], angle === 0 ? accent : secondary, [0, 0.08, 0], [0, angle, 0]);
+        if (archetype === "mimic") for (const x of [-0.24, -0.08, 0.08, 0.24]) mesh("mimic-floor-tooth", () => new THREE.ConeGeometry(0.04, 0.16, 5), m.bone, [x, 0.14, -0.3]);
+      }
+    } else if (asset.category === "pillars") {
+      const square = archetype === "pier" || archetype === "support" || archetype === "braced" || archetype === "structural";
+      if (square) box("expansion-base", [0.5, 0.14, 0.5], secondary, [0, 0.07, 0]);
+      else mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.14, 12), secondary, [0, 0.07, 0]);
+      if (archetype === "floating") {
+        for (let segmentIndex = 0; segmentIndex < 5; segmentIndex += 1) {
+          const segmentMesh = mesh(segmentIndex === 0 ? "expansion-primary" : "floating-pillar-segment", () => new THREE.CylinderGeometry(0.18 - segmentIndex * 0.012, 0.21 - segmentIndex * 0.012, 0.15, 10), accent, [0, 0.26 + segmentIndex * 0.2, 0]);
+          context.animations.push({ object: segmentMesh, kind: "crystal", phase: index + segmentIndex, baseY: segmentMesh.position.y });
+        }
+      } else if (archetype === "elemental" && theme === "water") {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.19, 0.22, 0.86, 18), m.water, [0, 0.54, 0]);
+      } else {
+        const shaftMaterial = ["wood", "root", "vine", "mushroom"].includes(theme) ? m.wood : accent;
+        if (square) box("expansion-primary", [0.3, 0.82, 0.3], shaftMaterial, [0, 0.5, 0]);
+        else mesh("expansion-primary", () => new THREE.CylinderGeometry(0.18, 0.22, 0.86, archetype === "fluted" ? 18 : 10), shaftMaterial, [0, 0.54, 0], [0, archetype === "twisted" ? 0.35 : 0, 0]);
+      }
+      if (["coiled", "wrapped", "organic", "gearwork"].includes(archetype)) {
+        for (let ornament = 0; ornament < 5; ornament += 1) mesh("expansion-detail", () => new THREE.TorusGeometry(0.22 + ornament * 0.006, 0.025, 8, 18), archetype === "organic" ? m.green : m.bronze, [0, 0.28 + ornament * 0.15, 0], [Math.PI / 2, ornament * 0.25, 0]);
+        if (archetype === "coiled") {
+          mesh("coiled-creature-head", () => new THREE.SphereGeometry(0.1, 12, 9), theme === "dragon" ? m.rubyGlow : m.green, [0.2, 0.95, 0], [0, 0, 0], [1.3, 0.75, 0.8]);
+          for (const side of [-1, 1]) mesh("coiled-creature-horn", () => new THREE.ConeGeometry(0.028, theme === "dragon" ? 0.2 : 0.11, 7), m.bone, [0.18, 1.04, side * 0.07], [0, 0, side * 0.3]);
+        } else if (archetype === "gearwork") {
+          for (const y of [0.34, 0.62, 0.88]) mesh("column-gear", () => new THREE.TorusGeometry(0.27, 0.055, 6, 16), y === 0.62 ? m.gold : m.bronze, [0, y, 0], [Math.PI / 2, y * 2, 0]);
+        } else if (theme === "mushroom") {
+          mesh("mushroom-cap", () => new THREE.SphereGeometry(0.34, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), m.redCloth, [0, 1.0, 0], [0, 0, 0], [1.2, 0.45, 1.2]);
+        } else if (theme === "flesh") {
+          for (const y of [0.34, 0.58, 0.82]) {
+            mesh("flesh-eye", () => new THREE.SphereGeometry(0.075, 12, 9), m.bone, [0, y, -0.2]);
+            mesh("flesh-pupil", () => new THREE.SphereGeometry(0.028, 9, 7), y === 0.58 ? m.violetGlow : m.black, [0, y, -0.265]);
+          }
+        }
+      } else if (["topped", "bearing"].includes(archetype)) {
+        mesh("expansion-detail", () => theme === "torch" ? new THREE.ConeGeometry(0.12, 0.34, 9) : new THREE.DodecahedronGeometry(0.22, 0), theme === "torch" ? m.emberGlow : accent, [0, 1.08, 0]);
+      } else if (archetype === "cage") {
+        for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) segment("expansion-detail", [Math.sin(angle) * 0.23, 0.12, Math.cos(angle) * 0.23], [Math.sin(angle) * 0.23, 1.0, Math.cos(angle) * 0.23], 0.022, m.metal, 8);
+      } else {
+        mesh("expansion-detail", () => new THREE.CylinderGeometry(0.31, 0.24, 0.16, 12), secondary, [0, 1.03, 0]);
+        if (["obelisk", "blade"].includes(archetype)) mesh("pillar-tip", () => new THREE.ConeGeometry(0.2, 0.38, archetype === "blade" ? 4 : 8), accent, [0, 1.28, 0]);
+        if (archetype === "braced") for (const rotation of [-0.58, 0.58]) box("timber-brace", [0.07, 0.68, 0.09], m.darkWood, [0, 0.48, 0], [0, 0, rotation]);
+        if (archetype === "twisted") for (let band = 0; band < 7; band += 1) mesh("twisted-marble-band", () => new THREE.TorusGeometry(0.21, 0.025, 8, 18), m.gold, [0, 0.23 + band * 0.12, 0], [Math.PI / 2, band * 0.5, 0]);
+        if (theme === "mosaic") for (let tile = 0; tile < 10; tile += 1) {
+          const angle = (tile / 10) * Math.PI * 2;
+          box("mosaic-inlay", [0.08, 0.09, 0.025], tile % 3 === 0 ? m.rubyGlow : tile % 3 === 1 ? m.cyanGlow : m.gold, [Math.sin(angle) * 0.19, 0.23 + (tile % 5) * 0.16, Math.cos(angle) * 0.19], [0, angle, 0]);
+        }
+      }
+    } else {
+      const lightAsset = asset;
+      mesh("expansion-base", () => ["chandelier", "floating", "candle-row"].includes(archetype) ? new THREE.TorusGeometry(0.3, 0.035, 9, 24) : new THREE.CylinderGeometry(0.25, 0.32, 0.14, 14), secondary, [0, archetype === "chandelier" ? 0.66 : 0.07, 0], archetype === "chandelier" ? [Math.PI / 2, 0, 0] : [0, 0, 0]);
+      if (archetype === "chandelier") {
+        segment("expansion-primary", [0, 0.7, 0], [0, 1.05, 0], 0.025, theme === "bone" ? m.bone : m.metal, 9);
+        for (let flame = 0; flame < 6; flame += 1) {
+          const angle = (flame / 6) * Math.PI * 2;
+          mesh("expansion-detail", () => new THREE.ConeGeometry(0.045, 0.16, 8), accent, [Math.sin(angle) * 0.3, 0.82, Math.cos(angle) * 0.3]);
+          if (theme === "bone") segment("chandelier-bone", [Math.sin(angle) * 0.12, 0.72, Math.cos(angle) * 0.12], [Math.sin(angle) * 0.31, 0.82, Math.cos(angle) * 0.31], 0.018, m.bone, 8);
+          if (theme === "crystal") mesh("chandelier-crystal", () => new THREE.OctahedronGeometry(0.07), flame % 2 ? m.amethystGlow : m.cyanGlow, [Math.sin(angle) * 0.31, 0.67, Math.cos(angle) * 0.31]);
+        }
+      } else if (archetype === "floating" && theme === "candle") {
+        for (let candle = 0; candle < 7; candle += 1) {
+          const angle = (candle / 7) * Math.PI * 2;
+          const y = 0.28 + (candle % 3) * 0.17;
+          mesh(candle === 0 ? "expansion-primary" : "floating-candle", () => new THREE.CylinderGeometry(0.035, 0.045, 0.2 + (candle % 2) * 0.08, 10), m.linen, [Math.sin(angle) * 0.25, y, Math.cos(angle) * 0.22]);
+          const flame = mesh("expansion-detail", () => new THREE.ConeGeometry(0.035, 0.11, 8), m.emberGlow, [Math.sin(angle) * 0.25, y + 0.16, Math.cos(angle) * 0.22]);
+          context.animations.push({ object: flame, kind: "flame", phase: index + candle, baseY: flame.position.y });
+        }
+      } else if (archetype === "candle-row") {
+        box("expansion-primary", [0.78, 0.08, 0.22], m.darkStone, [0, 0.08, 0]);
+        for (let candle = 0; candle < 6; candle += 1) {
+          const x = -0.3 + candle * 0.12;
+          mesh("floor-candle", () => new THREE.CylinderGeometry(0.035, 0.045, 0.18 + (candle % 3) * 0.05, 10), m.linen, [x, 0.2 + (candle % 3) * 0.025, 0]);
+          mesh("expansion-detail", () => new THREE.ConeGeometry(0.03, 0.1, 8), m.emberGlow, [x, 0.34 + (candle % 3) * 0.05, 0]);
+        }
+      } else if (["fireplace", "hearth"].includes(archetype)) {
+        box("expansion-primary", [0.74, 0.52, 0.38], m.stone, [0, 0.3, 0.14]);
+        for (const x of [-0.14, 0, 0.14]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.09, 0.34 + Math.abs(x), 9), m.emberGlow, [x, 0.28, -0.08]);
+        box("hearth-lintel", [0.82, 0.14, 0.44], m.darkStone, [0, 0.62, 0.14]);
+      } else if (["rune", "glyph", "beam"].includes(archetype)) {
+        mesh("expansion-primary", () => archetype === "beam" ? new THREE.CylinderGeometry(0.08, 0.18, 0.9, 16) : new THREE.TorusGeometry(0.27, 0.03, 8, 28), accent, [0, archetype === "beam" ? 0.52 : 0.12, 0], archetype === "beam" ? [0, 0, 0] : [Math.PI / 2, 0, 0]);
+        for (const angle of [0, Math.PI / 3, Math.PI * 2 / 3]) box("expansion-detail", [0.035, 0.02, 0.48], m.cyanGlow, [0, 0.13, 0], [0, angle, 0]);
+      } else if (["wisp", "floating", "flower", "fungus", "embers"].includes(archetype)) {
+        for (let light = 0; light < 6; light += 1) {
+          const angle = (light / 6) * Math.PI * 2;
+          const orb = mesh(light === 0 ? "expansion-primary" : "floating-light", () => archetype === "flower" || archetype === "fungus" ? new THREE.SphereGeometry(0.1, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2) : new THREE.SphereGeometry(0.075 + (light % 2) * 0.025, 12, 9), accent, [Math.sin(angle) * 0.24, 0.32 + (light % 3) * 0.15, Math.cos(angle) * 0.22]);
+          context.animations.push({ object: orb, kind: archetype === "embers" ? "flame" : "crystal", phase: index + light, baseY: orb.position.y });
+        }
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.26, 0.02, 8, 22), secondary, [0, 0.12, 0], [Math.PI / 2, 0, 0]);
+      } else if (archetype === "coil") {
+        mesh("expansion-primary", () => new THREE.TorusKnotGeometry(0.2, 0.035, 64, 10, 2, 3), m.metal, [0, 0.5, 0]);
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.14, 14, 10), accent, [0, 0.5, 0]);
+      } else if (archetype === "jar") {
+        mesh("expansion-primary", () => new THREE.SphereGeometry(0.19, 16, 12), m.glass, [0, 0.36, 0], [0, 0, 0], [0.82, 1.15, 0.82]);
+        mesh("jar-foxfire", () => new THREE.SphereGeometry(0.11, 12, 9), accent, [0, 0.36, 0]);
+        mesh("expansion-detail", () => new THREE.CylinderGeometry(0.1, 0.12, 0.08, 12), m.bronze, [0, 0.58, 0]);
+        for (let mote = 0; mote < 4; mote += 1) mesh("foxfire-mote", () => new THREE.SphereGeometry(0.025, 8, 6), m.acid, [Math.sin(mote * 1.7) * 0.09, 0.34 + mote * 0.05, Math.cos(mote * 1.7) * 0.08]);
+      } else if (archetype === "skull") {
+        addSkull("lamp", [0, 0.42, 0], 1.45);
+        const skull = group.getObjectByName("lamp-skull");
+        if (skull) skull.name = "expansion-primary";
+        mesh("expansion-detail", () => new THREE.SphereGeometry(0.055, 10, 8), accent, [0.07, 0.52, -0.065]);
+        mesh("skull-flame", () => new THREE.ConeGeometry(0.07, 0.24, 9), accent, [0, 0.72, 0]);
+      } else if (archetype === "obelisk") {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.17, 0.23, 0.72, 4), m.darkStone, [0, 0.44, 0], [0, Math.PI / 4, 0]);
+        mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.14), accent, [0, 0.92, 0]);
+        for (const y of [0.3, 0.5, 0.7]) mesh("beacon-rune", () => new THREE.TorusGeometry(0.12, 0.018, 7, 18), m.cyanGlow, [0, y, -0.17]);
+      } else if (archetype === "pedestal") {
+        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.2, 0.3, 0.58, 10), m.darkStone, [0, 0.35, 0]);
+        mesh("expansion-detail", () => new THREE.ConeGeometry(0.13, 0.38, 10), accent, [0, 0.82, 0]);
+        mesh("soul-flame-core", () => new THREE.SphereGeometry(0.07, 10, 8), m.cyanGlow, [0, 0.75, 0]);
+      } else if (["lamp", "lightbox"].includes(archetype)) {
+        const boxLamp = archetype === "lightbox";
+        if (boxLamp) box("expansion-primary", [0.52, 0.5, 0.18], m.glass, [0, 0.42, 0]);
+        else mesh("expansion-primary", () => new THREE.CylinderGeometry(0.16, 0.22, 0.46, 10), m.metal, [0, 0.36, 0]);
+        mesh("lamp-core", () => boxLamp ? new THREE.BoxGeometry(0.38, 0.34, 0.12) : new THREE.SphereGeometry(0.11, 12, 9), accent, [0, 0.42, -0.05]);
+        for (const x of [-0.23, 0.23]) box("expansion-detail", [0.035, boxLamp ? 0.52 : 0.44, 0.22], boxLamp ? m.gold : m.bronze, [x, 0.42, 0]);
+      } else {
+        mesh("expansion-primary", () => new THREE.ConeGeometry(0.18, 0.58, 8), accent, [0, 0.42, 0]);
+        mesh("expansion-detail", () => new THREE.TorusGeometry(0.23, 0.025, 8, 22), m.metal, [0, 0.42, 0], [Math.PI / 2, 0, 0]);
+      }
+      group.userData.glow = { color: safeColor((lightAsset as { color?: string }).color, 0xffb266).getHex(), intensity: 2.4, distance: 5.5, flicker: (lightAsset as { flicker?: boolean }).flicker ?? false };
     }
   };
 
@@ -3131,6 +3835,8 @@ function createFeatureModel(
     for (const [x, z] of [[-0.16, -0.16], [0.16, -0.16], [-0.16, 0.16], [0.16, 0.16]] as const) mesh("vent-nozzle", () => new THREE.CylinderGeometry(0.055, 0.08, 0.18, 10), m.rust, [x, 0.13, z]);
     mesh("acid-core", () => new THREE.CylinderGeometry(0.18, 0.18, 0.035, 16), m.acid, [0, 0.11, 0]);
     group.userData.glow = { color: 0x7de35f, intensity: 0.9, distance: 2.8 };
+  } else if (EXPANSION_MODEL_BY_ID[feature as ExpansionProceduralModelId]) {
+    buildExpansionModel(feature as ExpansionProceduralModelId);
   }
 
   const quality = FEATURE_MODEL_QUALITY[feature];

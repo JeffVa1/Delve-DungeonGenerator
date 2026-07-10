@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import react from "@vitejs/plugin-react";
@@ -165,7 +165,7 @@ test("every procedural model satisfies the semantic quality contract", async () 
       "/components/DungeonViewport3D.tsx",
     );
     const models = viewport.auditProceduralModelLibrary();
-    assert.ok(models.length >= 54, "the complete current model catalog should be audited");
+    assert.equal(models.length, 279, "all 54 core and 225 expansion models should be audited");
     assert.equal(new Set(models.map((model) => model.id)).size, models.length);
     for (const model of models) {
       assert.ok(
@@ -178,6 +178,64 @@ test("every procedural model satisfies the semantic quality contract", async () 
       );
       assert.ok(model.readableAs.length > 4, `${model.id} should declare its silhouette`);
     }
+  } finally {
+    await server.close();
+  }
+});
+
+test("ships the complete 275-asset expansion with generated surface artwork", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const expansion = await server.ssrLoadModule("/lib/asset-expansion.ts");
+    const categoryCounts = Object.groupBy(
+      expansion.EXPANSION_OBJECT_ASSETS,
+      (asset) => asset.category,
+    );
+    assert.equal(expansion.EXPANSION_OBJECT_ASSETS.length, 200);
+    assert.equal(expansion.EXPANSION_LIGHT_ASSETS.length, 25);
+    assert.equal(expansion.EXPANSION_MODEL_ASSETS.length, 225);
+    assert.equal(expansion.EXPANSION_SURFACE_ASSETS.length, 50);
+    for (const category of [
+      "furniture",
+      "treasure",
+      "altars",
+      "gore",
+      "crystals",
+      "decoration",
+      "traps",
+      "pillars",
+    ]) {
+      assert.equal(categoryCounts[category]?.length, 25, `${category} should contain 25 additions`);
+    }
+    assert.equal(
+      expansion.EXPANSION_SURFACE_ASSETS.filter((asset) => asset.layer === "floor").length,
+      25,
+    );
+    assert.equal(
+      expansion.EXPANSION_SURFACE_ASSETS.filter((asset) => asset.layer === "wall").length,
+      25,
+    );
+
+    const floorFiles = await readdir(new URL("../public/assets/surfaces/floors/", import.meta.url));
+    const wallFiles = await readdir(new URL("../public/assets/surfaces/walls/", import.meta.url));
+    assert.equal(floorFiles.filter((file) => file.endsWith(".webp")).length, 25);
+    assert.equal(wallFiles.filter((file) => file.endsWith(".webp")).length, 25);
+    await Promise.all([
+      access(new URL("../public/assets/surfaces/delve-floor-expansion-atlas.webp", import.meta.url)),
+      access(new URL("../public/assets/surfaces/delve-wall-expansion-atlas.webp", import.meta.url)),
+      ...expansion.EXPANSION_SURFACE_ASSETS.map((asset) =>
+        access(new URL(`../public${asset.preview}`, import.meta.url)),
+      ),
+    ]);
   } finally {
     await server.close();
   }

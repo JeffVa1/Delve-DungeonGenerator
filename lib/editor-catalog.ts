@@ -4,6 +4,11 @@ import type {
   LightFeature,
   SurfaceStyleId,
 } from "@/lib/dungeon";
+import {
+  EXPANSION_LIGHT_ASSETS,
+  EXPANSION_OBJECT_ASSETS,
+  EXPANSION_SURFACE_ASSETS,
+} from "@/lib/asset-expansion";
 
 export type FeatureCategoryId =
   | "furniture"
@@ -133,12 +138,31 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     ["crystal-pillar", "Crystal pillar", "Faceted luminous support"],
     ["bone-column", "Bone column", "Macabre fused-bone support"],
   ]),
+  ...EXPANSION_OBJECT_ASSETS.map((asset) => ({
+    key: `object:${asset.id}`,
+    id: asset.id,
+    kind: "object" as const,
+    category: asset.category,
+    label: asset.label,
+    description: asset.description,
+  })),
+  ...EXPANSION_LIGHT_ASSETS.map((asset) => ({
+    key: `light:${asset.id}`,
+    id: asset.id,
+    kind: "light" as const,
+    category: "lighting" as const,
+    label: asset.label,
+    description: asset.description,
+  })),
 ];
 
 export const SURFACE_STYLES: ReadonlyArray<{
   id: SurfaceStyleId;
   label: string;
   cell: number;
+  layer?: "floor" | "wall";
+  atlas?: "core" | "expansion";
+  preview?: string;
 }> = [
   { id: "limestone", label: "Clean limestone", cell: 0 },
   { id: "sandstone", label: "Warm sandstone", cell: 1 },
@@ -156,6 +180,7 @@ export const SURFACE_STYLES: ReadonlyArray<{
   { id: "worn-flagstone", label: "Worn flagstone", cell: 13 },
   { id: "bone-stone", label: "Bone-inlaid stone", cell: 14 },
   { id: "crimson-organic", label: "Crimson corruption", cell: 15 },
+  ...EXPANSION_SURFACE_ASSETS,
 ];
 
 export const BIOME_STYLE_POOLS: Record<BiomeId, readonly SurfaceStyleId[]> = {

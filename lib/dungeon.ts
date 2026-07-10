@@ -1,3 +1,9 @@
+import type {
+  AdditionalFeatureId,
+  AdditionalLightFeatureId,
+  ExpansionSurfaceStyleId,
+} from "@/lib/asset-expansion";
+
 export type BiomeId =
   | "stone"
   | "cavern"
@@ -26,7 +32,8 @@ export type SurfaceStyleId =
   | "carved-tile"
   | "worn-flagstone"
   | "bone-stone"
-  | "crimson-organic";
+  | "crimson-organic"
+  | ExpansionSurfaceStyleId;
 
 export type FeatureId =
   | "altar"
@@ -68,7 +75,8 @@ export type FeatureId =
   | "broken-pillar"
   | "carved-column"
   | "crystal-pillar"
-  | "bone-column";
+  | "bone-column"
+  | AdditionalFeatureId;
 
 export type TileKind = "void" | "floor" | "water" | "lava";
 
@@ -88,7 +96,8 @@ export type LightFeature =
   | "candelabra"
   | "magic-orb"
   | "crystal-lamp"
-  | "brazier";
+  | "brazier"
+  | AdditionalLightFeatureId;
 
 export interface TileLightConfig {
   color: string;

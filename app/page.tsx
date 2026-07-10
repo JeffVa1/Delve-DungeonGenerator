@@ -88,6 +88,7 @@ import {
   SURFACE_STYLES,
   type FeatureCategoryId,
 } from "@/lib/editor-catalog";
+import { EXPANSION_LIGHT_ASSETS } from "@/lib/asset-expansion";
 
 type ToolGroupId =
   | "navigate"
@@ -424,6 +425,25 @@ const LIGHTING_OPTIONS: Array<{
   { id: "candelabra", label: "Candles", icon: Columns3, color: "#ffc978", intensity: 1.5, radius: 3, flicker: true, description: "Soft clustered candles" },
   { id: "magic-orb", label: "Arcane orb", icon: Sparkles, color: "#9f7cff", intensity: 3.2, radius: 6, flicker: false, description: "Violet magical glow" },
   { id: "crystal-lamp", label: "Crystal lamp", icon: Gem, color: "#4fe9f0", intensity: 2.8, radius: 5, flicker: false, description: "Cool crystalline light" },
+  ...EXPANSION_LIGHT_ASSETS.map((asset) => ({
+    id: asset.id,
+    label: asset.label,
+    icon:
+      asset.archetype === "chandelier" || asset.archetype === "candle-row"
+        ? Columns3
+        : ["fireplace", "hearth", "embers"].includes(asset.archetype)
+          ? Flame
+          : ["rune", "glyph", "wisp", "beam", "coil"].includes(asset.archetype)
+            ? Sparkles
+            : asset.archetype === "flower" || asset.archetype === "fungus"
+              ? Gem
+              : Lightbulb,
+    color: asset.color,
+    intensity: asset.intensity,
+    radius: asset.radius,
+    flicker: asset.flicker,
+    description: asset.description,
+  })),
 ];
 
 const BIOME_BY_ID = Object.fromEntries(
@@ -3861,13 +3881,13 @@ export default function Home() {
                       <label>
                         <span>Floor style</span>
                         <select value={paintFloorStyle} onChange={(event) => setPaintFloorStyle(event.target.value as SurfaceStyleId)}>
-                          {SURFACE_STYLES.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
+                          {SURFACE_STYLES.filter((style) => style.layer !== "wall").map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
                         </select>
                       </label>
                       <label>
                         <span>Wall style</span>
                         <select value={paintWallStyle} onChange={(event) => setPaintWallStyle(event.target.value as SurfaceStyleId)}>
-                          {SURFACE_STYLES.map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
+                          {SURFACE_STYLES.filter((style) => style.layer !== "floor").map((style) => <option key={style.id} value={style.id}>{style.label}</option>)}
                         </select>
                       </label>
                       <label className="range-control">
@@ -4497,7 +4517,11 @@ export default function Home() {
                         </div>
                       </fieldset>
                       <div className="surface-style-grid">
-                        {SURFACE_STYLES.map((style) => {
+                        {SURFACE_STYLES.filter((style) =>
+                          tool === "floor-biome"
+                            ? style.layer !== "wall"
+                            : style.layer !== "floor",
+                        ).map((style) => {
                           const activeStyle =
                             tool === "floor-biome"
                               ? paintFloorStyle
@@ -4525,6 +4549,13 @@ export default function Home() {
                                   {
                                     "--surface-x": `${(style.cell % 4) * 33.333}%`,
                                     "--surface-y": `${Math.floor(style.cell / 4) * 33.333}%`,
+                                    ...(style.preview
+                                      ? {
+                                          backgroundImage: `url(${style.preview})`,
+                                          backgroundPosition: "center",
+                                          backgroundSize: "cover",
+                                        }
+                                      : {}),
                                   } as CSSProperties
                                 }
                               />
