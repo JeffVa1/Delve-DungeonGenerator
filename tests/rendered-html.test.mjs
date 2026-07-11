@@ -26,13 +26,13 @@ async function render() {
   );
 }
 
-test("server-renders the DELVE 3D editor shell", async () => {
+test("server-renders the MYTHGRID 3D editor shell", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>DELVE — Personal Dungeon Studio<\/title>/i);
+  assert.match(html, /<title>MYTHGRID — Personal Dungeon Studio<\/title>/i);
   assert.match(html, /class="dungeon-canvas dungeon-viewport-3d/);
   assert.match(html, /aria-label="Top-down camera"/);
   assert.match(html, /aria-label="Isometric camera"/);
@@ -66,8 +66,8 @@ test("ships the renderer, editing workflows, and generated art", async () => {
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../lib/dungeon.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/editor-catalog.ts", import.meta.url), "utf8"),
-    access(new URL("../public/assets/delve-floor-material-variants.png", import.meta.url)),
-    access(new URL("../public/assets/delve-wall-material-variants.png", import.meta.url)),
+    access(new URL("../public/assets/mythgrid-floor-material-variants.png", import.meta.url)),
+    access(new URL("../public/assets/mythgrid-wall-material-variants.png", import.meta.url)),
     access(new URL("../public/og.png", import.meta.url)),
     Promise.all(
       biomeArtFiles.map((file) =>
@@ -155,8 +155,8 @@ test("ships the renderer, editing workflows, and generated art", async () => {
     viewport,
     /broken \? \(\(index % 3\) - 1\) \* 0\.018 : 0/,
   );
-  assert.match(viewport, /delve-floor-material-variants\.png/);
-  assert.match(viewport, /delve-wall-material-variants\.png/);
+  assert.match(viewport, /mythgrid-floor-material-variants\.png/);
+  assert.match(viewport, /mythgrid-wall-material-variants\.png/);
   assert.match(viewport, /function applyFeatureVariation/);
   assert.match(page, /schemaVersion:\s*2/);
   assert.match(page, /3D view PNG/);
@@ -305,8 +305,8 @@ test("ships the complete 275-asset expansion with generated surface artwork", as
     assert.equal(floorFiles.filter((file) => file.endsWith(".webp")).length, 25);
     assert.equal(wallFiles.filter((file) => file.endsWith(".webp")).length, 25);
     await Promise.all([
-      access(new URL("../public/assets/surfaces/delve-floor-expansion-atlas.webp", import.meta.url)),
-      access(new URL("../public/assets/surfaces/delve-wall-expansion-atlas.webp", import.meta.url)),
+      access(new URL("../public/assets/surfaces/mythgrid-floor-expansion-atlas.webp", import.meta.url)),
+      access(new URL("../public/assets/surfaces/mythgrid-wall-expansion-atlas.webp", import.meta.url)),
       ...expansion.EXPANSION_SURFACE_ASSETS.map((asset) =>
         access(new URL(`../public${asset.preview}`, import.meta.url)),
       ),

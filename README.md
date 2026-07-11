@@ -1,6 +1,6 @@
-# DELVE — Personal Dungeon Studio
+# MYTHGRID — Personal Dungeon Studio
 
-DELVE is a seed-based, multi-level D&D dungeon generator and full 3D editor. It uses one Three.js scene for top-down, isometric, and orbit editing, atlas-backed dungeon materials, generated smart-cutaway walls, real elevation, configurable connected liquids, procedural props, and placeable dynamic lighting.
+MYTHGRID is a seed-based, multi-level D&D dungeon generator and full 3D editor. It uses one Three.js scene for top-down, isometric, and orbit editing, atlas-backed dungeon materials, generated smart-cutaway walls, real elevation, configurable connected liquids, procedural props, and placeable dynamic lighting.
 
 ## Run locally
 

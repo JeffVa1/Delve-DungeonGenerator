@@ -113,10 +113,10 @@ export interface DungeonViewport3DProps {
   lightingPlacementEnabled?: boolean;
 }
 
-const FLOOR_ATLAS_URL = "/assets/delve-floor-material-variants.png";
-const WALL_ATLAS_URL = "/assets/delve-wall-material-variants.png";
-const FLOOR_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-floor-expansion-atlas.webp";
-const WALL_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-wall-expansion-atlas.webp";
+const FLOOR_ATLAS_URL = "/assets/mythgrid-floor-material-variants.png";
+const WALL_ATLAS_URL = "/assets/mythgrid-wall-material-variants.png";
+const FLOOR_EXPANSION_ATLAS_URL = "/assets/surfaces/mythgrid-floor-expansion-atlas.webp";
+const WALL_EXPANSION_ATLAS_URL = "/assets/surfaces/mythgrid-wall-expansion-atlas.webp";
 const ELEVATION_STEP = 0.38;
 const TILE_SIZE = 1;
 const TILE_DEPTH = 0.16;
@@ -974,7 +974,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   const roomDrop = (event: ReactDragEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     const templateId =
-      event.dataTransfer.getData("application/x-delve-room") ||
+      event.dataTransfer.getData("application/x-mythgrid-room") ||
       event.dataTransfer.getData("text/plain");
     if (!templateId) return;
     const hit = hitFromClient(event.clientX, event.clientY);

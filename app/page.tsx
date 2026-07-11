@@ -854,7 +854,7 @@ function makeTopDownSvg(floor: DungeonFloor) {
 }
 
 function makeObj(floor: DungeonFloor) {
-  const lines = ["# DELVE 3D dungeon export", "o " + floor.id];
+  const lines = ["# MYTHGRID 3D dungeon export", "o " + floor.id];
   let vertexOffset = 1;
   const addQuad = (
     name: string,
@@ -2371,7 +2371,7 @@ export default function Home() {
         ],
         { type: "application/json" },
       ),
-      "delve-" + options.seed.toLowerCase() + ".json",
+      "mythgrid-" + options.seed.toLowerCase() + ".json",
     );
     setDirty(false);
     setFileMenuOpen(false);
@@ -2389,7 +2389,7 @@ export default function Home() {
         announce("The 3D view could not be captured");
         return;
       }
-      downloadBlob(blob, "delve-" + currentFloor.id + "-3d.png");
+      downloadBlob(blob, "mythgrid-" + currentFloor.id + "-3d.png");
       announce("3D view exported as PNG");
     }, "image/png");
     setFileMenuOpen(false);
@@ -2398,7 +2398,7 @@ export default function Home() {
   const exportSvg = () => {
     downloadBlob(
       new Blob([makeTopDownSvg(currentFloor)], { type: "image/svg+xml" }),
-      "delve-" + currentFloor.id + "-top-down.svg",
+      "mythgrid-" + currentFloor.id + "-top-down.svg",
     );
     setFileMenuOpen(false);
     announce("Top-down SVG exported");
@@ -2407,7 +2407,7 @@ export default function Home() {
   const exportObj = () => {
     downloadBlob(
       new Blob([makeObj(currentFloor)], { type: "text/plain" }),
-      "delve-" + currentFloor.id + ".obj",
+      "mythgrid-" + currentFloor.id + ".obj",
     );
     setFileMenuOpen(false);
     announce("3D level exported as OBJ");
@@ -2424,7 +2424,7 @@ export default function Home() {
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
       if (!validateProjectFile(parsed)) {
-        announce("That file is not a valid DELVE project");
+        announce("That file is not a valid MYTHGRID project");
         return;
       }
       commitProject(
@@ -2652,7 +2652,7 @@ export default function Home() {
         >
           <span className="brand-cube"><Box size={19} /></span>
           <span>
-            <strong>DELVE</strong>
+            <strong>MYTHGRID</strong>
             <small>3D dungeon studio</small>
           </span>
         </button>
@@ -2835,7 +2835,7 @@ export default function Home() {
                 <div className="menu-label" role="presentation">Project</div>
                 <button role="menuitem" onClick={() => fileInputRef.current?.click()}>
                   <Upload size={15} />
-                  <span><strong>Open project</strong><small>Validated DELVE JSON</small></span>
+                  <span><strong>Open project</strong><small>Validated MYTHGRID JSON</small></span>
                 </button>
                 <button role="menuitem" onClick={exportJson}>
                   <FileJson size={15} />
@@ -3711,7 +3711,7 @@ export default function Home() {
                       }
                       onDragStart={(event) => {
                         event.dataTransfer.setData(
-                          "application/x-delve-room",
+                          "application/x-mythgrid-room",
                           template.id,
                         );
                         event.dataTransfer.effectAllowed = "copy";
