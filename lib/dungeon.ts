@@ -307,7 +307,7 @@ export const DUNGEON_TEMPLATES = [
     description: "Two linked floors that mirror and subvert one another around a shared vertical heart.",
     width: 40,
     height: 30,
-    character: "Mirrored two-floor delve",
+    character: "Mirrored two-floor dungeon",
     levels: [
       {
         name: "Sanctum Above",

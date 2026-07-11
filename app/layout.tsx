@@ -22,6 +22,11 @@ export const metadata: Metadata = {
   description:
     "Generate, sculpt, connect, and export richly rendered multi-level 3D D&D dungeons from any seed.",
   applicationName: "MYTHGRID",
+  icons: {
+    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+    shortcut: "/favicon.svg",
+    apple: "/favicon.svg",
+  },
   keywords: [
     "D&D dungeon generator",
     "battle map",

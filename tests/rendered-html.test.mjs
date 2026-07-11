@@ -28,6 +28,9 @@ test("server-renders the MYTHGRID 3D editor shell", async () => {
   assert.match(html, /aria-label="Isometric camera"/);
   assert.match(html, /aria-label="Orbit camera"/);
   assert.match(html, /Smart walls/);
+  assert.match(html, /rel="icon" href="\/favicon\.svg" type="image\/svg\+xml"/);
+  assert.match(html, /rel="shortcut icon" href="\/favicon\.svg"/);
+  assert.match(html, /rel="apple-touch-icon" href="\/favicon\.svg"/);
   assert.doesNotMatch(html, /WebGL 3D/);
   assert.doesNotMatch(html, /PBR lighting/i);
   assert.match(html, />Lighting</);
