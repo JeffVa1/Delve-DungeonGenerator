@@ -16,6 +16,9 @@ export type BiomeId =
   | "fey"
   | "blight";
 
+export const MIN_CANVAS_SIZE = 8;
+export const MAX_CANVAS_SIZE = 128;
+
 export type SurfaceStyleId =
   | "limestone"
   | "sandstone"
@@ -147,8 +150,12 @@ export interface Tile {
     | "door"
     | FeatureId;
   featureConfig?: TileFeatureConfig;
+  /** Anchor tile occupied by this feature. Present on every tile in its footprint. */
+  featureAnchor?: number;
   lightFixture?: LightFeature;
   lightFeatureConfig?: TileFeatureConfig;
+  /** Anchor tile occupied by this fixture. Present on every tile in its footprint. */
+  lightAnchor?: number;
   light?: TileLightConfig;
   liquid?: TileLiquidConfig;
   door?: TileDoorConfig;
@@ -456,8 +463,8 @@ export function getTile(
 }
 
 export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
-  const width = clamp(Math.floor(options.width), 8, 64);
-  const height = clamp(Math.floor(options.height), 8, 48);
+  const width = clamp(Math.floor(options.width), MIN_CANVAS_SIZE, MAX_CANVAS_SIZE);
+  const height = clamp(Math.floor(options.height), MIN_CANVAS_SIZE, MAX_CANVAS_SIZE);
   const levels = clamp(Math.floor(options.levels), 1, 8);
   const roomCount = clamp(Math.floor(options.roomCount), 1, 40);
   const heightVariance = normalizePercent(options.heightVariance ?? 12);
@@ -486,8 +493,8 @@ export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
 }
 
 export function createBlankDungeon(options: DungeonOptions): DungeonFloor[] {
-  const width = clamp(Math.floor(options.width), 8, 64);
-  const height = clamp(Math.floor(options.height), 8, 48);
+  const width = clamp(Math.floor(options.width), MIN_CANVAS_SIZE, MAX_CANVAS_SIZE);
+  const height = clamp(Math.floor(options.height), MIN_CANVAS_SIZE, MAX_CANVAS_SIZE);
   const levels = clamp(Math.floor(options.levels), 1, 8);
   return Array.from({ length: levels }, (_, index) => ({
     id: `floor-${index + 1}`,

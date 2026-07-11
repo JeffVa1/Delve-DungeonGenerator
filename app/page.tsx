@@ -60,6 +60,8 @@ import {
 import {
   BIOMES,
   DUNGEON_TEMPLATES,
+  MAX_CANVAS_SIZE,
+  MIN_CANVAS_SIZE,
   ROOM_TEMPLATES,
   createBlankDungeon,
   createTemplateDungeon,
@@ -669,8 +671,8 @@ function validateProjectFile(value: unknown): value is {
     typeof options.seed !== "string" ||
     options.seed.length < 1 ||
     options.seed.length > 80 ||
-    !numericOption("width", 8, 64) ||
-    !numericOption("height", 8, 48) ||
+    !numericOption("width", MIN_CANVAS_SIZE, MAX_CANVAS_SIZE) ||
+    !numericOption("height", MIN_CANVAS_SIZE, MAX_CANVAS_SIZE) ||
     !numericOption("roomCount", 1, 40) ||
     !numericOption("levels", 1, 8) ||
     options.levels !== value.floors.length ||
@@ -723,10 +725,10 @@ function validateProjectFile(value: unknown): value is {
       floor.index !== floorPosition ||
       !Number.isInteger(floor.width) ||
       !Number.isInteger(floor.height) ||
-      floor.width < 8 ||
-      floor.height < 8 ||
-      floor.width > 64 ||
-      floor.height > 48 ||
+      floor.width < MIN_CANVAS_SIZE ||
+      floor.height < MIN_CANVAS_SIZE ||
+      floor.width > MAX_CANVAS_SIZE ||
+      floor.height > MAX_CANVAS_SIZE ||
       !Array.isArray(floor.tiles) ||
       floor.tiles.length !== floor.width * floor.height ||
       !Array.isArray(floor.rooms) ||
@@ -3798,11 +3800,15 @@ export default function Home() {
                         <span>Canvas width</span>
                         <input
                           type="number"
-                          min="8"
-                          max="64"
+                          min={MIN_CANVAS_SIZE}
+                          max={MAX_CANVAS_SIZE}
                           value={generatorDraft.width}
                           onChange={(event) => updateOptions({
-                            width: clamp(Number(event.target.value), 8, 64),
+                            width: clamp(
+                              Number(event.target.value),
+                              MIN_CANVAS_SIZE,
+                              MAX_CANVAS_SIZE,
+                            ),
                           })}
                         />
                       </label>
@@ -3810,11 +3816,15 @@ export default function Home() {
                         <span>Canvas height</span>
                         <input
                           type="number"
-                          min="8"
-                          max="48"
+                          min={MIN_CANVAS_SIZE}
+                          max={MAX_CANVAS_SIZE}
                           value={generatorDraft.height}
                           onChange={(event) => updateOptions({
-                            height: clamp(Number(event.target.value), 8, 48),
+                            height: clamp(
+                              Number(event.target.value),
+                              MIN_CANVAS_SIZE,
+                              MAX_CANVAS_SIZE,
+                            ),
                           })}
                         />
                       </label>
@@ -4015,11 +4025,15 @@ export default function Home() {
                         <input
                           type="number"
                           min="20"
-                          max="64"
+                          max={MAX_CANVAS_SIZE}
                           value={generatorDraft.width}
                           onChange={(event) =>
                             updateOptions({
-                              width: clamp(Number(event.target.value), 20, 64),
+                              width: clamp(
+                                Number(event.target.value),
+                                20,
+                                MAX_CANVAS_SIZE,
+                              ),
                             })
                           }
                         />
@@ -4029,11 +4043,15 @@ export default function Home() {
                         <input
                           type="number"
                           min="16"
-                          max="48"
+                          max={MAX_CANVAS_SIZE}
                           value={generatorDraft.height}
                           onChange={(event) =>
                             updateOptions({
-                              height: clamp(Number(event.target.value), 16, 48),
+                              height: clamp(
+                                Number(event.target.value),
+                                16,
+                                MAX_CANVAS_SIZE,
+                              ),
                             })
                           }
                         />

@@ -197,6 +197,7 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Wall sconce/);
   assert.match(page, /Override snapped elevation/);
   assert.match(page, /Height variance/);
+  assert.match(page, /max=\{MAX_CANVAS_SIZE\}/);
   assert.match(page, /Erase structures/);
   assert.match(page, /Tile information/);
   assert.match(page, /generator-dialog/);
@@ -268,6 +269,33 @@ test("blank and template starters satisfy the dungeon project contract", async (
     assert.ok(blank.every((floor) => floor.width === 24 && floor.height === 18));
     assert.ok(blank.every((floor) => floor.rooms.length === 0));
     assert.ok(blank.every((floor) => floor.tiles.every((tile) => tile.kind === "void")));
+
+    const maximumCanvasOptions = {
+      projectName: "Maximum Canvas",
+      seed: "MAX-128",
+      width: 128,
+      height: 128,
+      roomCount: 1,
+      levels: 1,
+      primaryBiome: "stone",
+      styles: [],
+      waterCoverage: 0,
+      naturalness: 0,
+      heightVariance: 0,
+    };
+    const maximumBlank = dungeon.createBlankDungeon(maximumCanvasOptions);
+    assert.equal(maximumBlank[0].width, 128);
+    assert.equal(maximumBlank[0].height, 128);
+    assert.equal(maximumBlank[0].tiles.length, 128 * 128);
+
+    const clampedGenerated = dungeon.generateDungeon({
+      ...maximumCanvasOptions,
+      width: 256,
+      height: 256,
+    });
+    assert.equal(clampedGenerated[0].width, 128);
+    assert.equal(clampedGenerated[0].height, 128);
+    assert.equal(clampedGenerated[0].tiles.length, 128 * 128);
 
     assert.deepEqual(
       dungeon.DUNGEON_TEMPLATES.map((template) => template.levels.length),
