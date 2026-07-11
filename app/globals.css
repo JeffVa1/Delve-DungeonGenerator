@@ -1544,6 +1544,147 @@ button:disabled {
   gap: 14px;
 }
 
+.new-dungeon-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.new-dungeon-choices > button {
+  display: grid;
+  min-width: 0;
+  min-height: 190px;
+  align-content: start;
+  gap: 13px;
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background:
+    radial-gradient(circle at 18% 8%, rgba(77, 224, 210, 0.1), transparent 42%),
+    var(--bg-1);
+  color: var(--text-soft);
+  text-align: left;
+}
+
+.new-dungeon-choices > button:hover {
+  border-color: rgba(77, 224, 210, 0.58);
+  background:
+    radial-gradient(circle at 18% 8%, rgba(77, 224, 210, 0.16), transparent 45%),
+    var(--bg-2);
+  transform: translateY(-1px);
+}
+
+.choice-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid rgba(77, 224, 210, 0.3);
+  border-radius: 9px;
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+.new-dungeon-choices > button > span:nth-child(2) {
+  display: grid;
+  gap: 7px;
+}
+
+.new-dungeon-choices strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.new-dungeon-choices small {
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.55;
+}
+
+.new-dungeon-choices i {
+  margin-top: auto;
+  color: var(--cyan);
+  font-size: 7.5px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.template-dungeon-grid {
+  display: grid;
+  max-width: 700px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 auto;
+}
+
+.template-dungeon-grid > button {
+  display: grid;
+  min-width: 0;
+  min-height: 145px;
+  align-content: start;
+  gap: 10px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background:
+    linear-gradient(145deg, rgba(157, 124, 255, 0.06), transparent 52%),
+    var(--bg-1);
+  color: var(--muted);
+  text-align: left;
+}
+
+.template-dungeon-grid > button:hover,
+.template-dungeon-grid > button.is-active {
+  border-color: rgba(77, 224, 210, 0.55);
+  background:
+    linear-gradient(145deg, rgba(77, 224, 210, 0.11), transparent 56%),
+    var(--bg-2);
+}
+
+.template-dungeon-grid > button.is-active {
+  box-shadow: inset 0 0 0 1px rgba(77, 224, 210, 0.22);
+}
+
+.template-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--cyan);
+}
+
+.template-card-heading strong {
+  color: var(--text);
+  font-family: Georgia, serif;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.template-dungeon-grid small {
+  font-size: 8px;
+  line-height: 1.5;
+}
+
+.template-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.template-card-meta i {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-soft);
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 6.5px;
+  font-style: normal;
+}
+
 .form-stack label,
 .compact-field {
   display: grid;
@@ -2665,6 +2806,59 @@ input[type="checkbox"]:checked::after {
   backdrop-filter: blur(8px);
 }
 
+.unsaved-warning-dialog {
+  display: grid;
+  width: min(460px, 100%);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid rgba(232, 186, 98, 0.38);
+  border-radius: 12px;
+  background: #0a141a;
+  box-shadow: 0 30px 100px rgba(0, 0, 0, 0.62);
+}
+
+.warning-dialog-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid rgba(232, 186, 98, 0.32);
+  border-radius: 9px;
+  background: rgba(232, 186, 98, 0.09);
+  color: var(--gold);
+}
+
+.unsaved-warning-dialog small {
+  color: var(--gold);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.unsaved-warning-dialog h2 {
+  margin: 4px 0 7px;
+  color: var(--text);
+  font-family: Georgia, serif;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.unsaved-warning-dialog p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.warning-dialog-actions {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 0.7fr 1.3fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .generator-backdrop {
   position: fixed;
   z-index: 170;
@@ -2713,7 +2907,8 @@ input[type="checkbox"]:checked::after {
 
 .generator-dialog .form-stack,
 .generator-dialog .style-sections,
-.generator-dialog .review-panel {
+.generator-dialog .review-panel,
+.generator-dialog .new-dungeon-choices {
   max-width: 640px;
   margin-right: auto;
   margin-left: auto;
@@ -3028,6 +3223,15 @@ kbd {
 
   .shortcut-grid {
     grid-template-columns: 1fr;
+  }
+
+  .new-dungeon-choices,
+  .template-dungeon-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .new-dungeon-choices > button {
+    min-height: 150px;
   }
 }
 

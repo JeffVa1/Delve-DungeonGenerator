@@ -214,8 +214,77 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /useState<SurfaceStyleId>\("wall-red-clay-brickwork"\)/);
   assert.match(page, /BIOME_ART_BY_ID\[biome\.id\]/);
   assert.match(page, /Select \$\{biome\.label\} biome/);
+  assert.match(page, />New Dungeon</);
+  assert.match(page, /role="alertdialog"/);
+  assert.match(page, /Continue to New Dungeon/);
+  assert.match(page, /"blank" \| "template" \| "random"/);
+  assert.match(page, /Create blank dungeon/);
+  assert.match(page, /Use this template/);
+  assert.match(dungeonModel, /export const DUNGEON_TEMPLATES/);
+  assert.match(dungeonModel, /export function createBlankDungeon/);
+  assert.match(dungeonModel, /export function createTemplateDungeon/);
   assert.match(editorCatalog, /BIOME_ART_BY_ID/);
   assert.match(editorCatalog, /satisfies Record<BiomeId/);
+});
+
+test("blank and template starters satisfy the dungeon project contract", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const dungeon = await server.ssrLoadModule("/lib/dungeon.ts");
+    const blank = dungeon.createBlankDungeon({
+      projectName: "Empty Keep",
+      seed: "BLANK",
+      width: 24,
+      height: 18,
+      roomCount: 1,
+      levels: 3,
+      primaryBiome: "stone",
+      styles: [],
+      waterCoverage: 0,
+      naturalness: 0,
+      heightVariance: 0,
+    });
+    assert.equal(blank.length, 3);
+    assert.ok(blank.every((floor) => floor.width === 24 && floor.height === 18));
+    assert.ok(blank.every((floor) => floor.rooms.length === 0));
+    assert.ok(blank.every((floor) => floor.tiles.every((tile) => tile.kind === "void")));
+
+    assert.deepEqual(
+      dungeon.DUNGEON_TEMPLATES.map((template) => template.levels.length),
+      [1, 1, 2, 3],
+    );
+    for (const template of dungeon.DUNGEON_TEMPLATES) {
+      for (const biome of dungeon.BIOMES) {
+        const floors = dungeon.createTemplateDungeon(template.id, biome.id);
+        assert.equal(floors.length, template.levels.length);
+        assert.ok(floors.every((floor) => floor.width === template.width));
+        assert.ok(floors.every((floor) => floor.height === template.height));
+        assert.ok(floors.every((floor) => floor.rooms.length > 0));
+        assert.ok(
+          floors.every((floor) =>
+            floor.tiles
+              .filter((tile) => tile.kind !== "void")
+              .every((tile) => tile.biome === biome.id),
+          ),
+          `${template.id} should accept the ${biome.id} biome`,
+        );
+        if (floors.length > 1) {
+          assert.ok(floors.every((floor) => floor.connectors.length > 0));
+        }
+      }
+    }
+  } finally {
+    await server.close();
+  }
 });
 
 test("every procedural model satisfies the semantic quality contract", async () => {

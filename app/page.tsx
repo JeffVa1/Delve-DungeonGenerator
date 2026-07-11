@@ -59,7 +59,10 @@ import {
 } from "@/components/DungeonViewport3D";
 import {
   BIOMES,
+  DUNGEON_TEMPLATES,
   ROOM_TEMPLATES,
+  createBlankDungeon,
+  createTemplateDungeon,
   generateDungeon,
   paintTiles,
   stampRoom,
@@ -102,6 +105,7 @@ type SelectionMode = "rectangle" | "room" | "connected";
 type SelectionScope = "selection" | "room" | "level" | "dungeon";
 type ElevationMode = "absolute" | "raise" | "lower";
 type AssetLibraryScope = "expansion" | "all" | "core";
+type NewDungeonMode = "blank" | "template" | "random";
 
 interface ProjectState {
   options: DungeonOptions;
@@ -132,6 +136,7 @@ interface ContextMenuState {
 }
 
 const DEFAULT_OPTIONS: DungeonOptions = {
+  projectName: "Untitled Dungeon",
   seed: "7A3F-9C21-4B6E",
   width: 42,
   height: 28,
@@ -594,6 +599,8 @@ function validateProjectFile(value: unknown): value is {
     (options[name] as number) >= minimum &&
     (options[name] as number) <= maximum;
   if (
+    (options.projectName !== undefined &&
+      (typeof options.projectName !== "string" || options.projectName.length > 80)) ||
     typeof options.seed !== "string" ||
     options.seed.length < 1 ||
     options.seed.length > 80 ||
@@ -997,6 +1004,11 @@ export default function Home() {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [setupStep, setSetupStep] = useState(0);
   const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [unsavedWarningOpen, setUnsavedWarningOpen] = useState(false);
+  const [generatorMode, setGeneratorMode] = useState<NewDungeonMode | null>(null);
+  const [selectedDungeonTemplate, setSelectedDungeonTemplate] = useState<string>(
+    DUNGEON_TEMPLATES[0].id,
+  );
   const [generatorDraft, setGeneratorDraft] = useState<DungeonOptions>(() => ({
     ...DEFAULT_OPTIONS,
     styles: [...DEFAULT_OPTIONS.styles],
@@ -2073,17 +2085,54 @@ export default function Home() {
     selectedIndices,
   ]);
 
-  const generate = useCallback(() => {
+  const createNewDungeon = useCallback(() => {
+    const selectedTemplate =
+      DUNGEON_TEMPLATES.find((template) => template.id === selectedDungeonTemplate) ??
+      DUNGEON_TEMPLATES[0];
+    const projectName =
+      generatorMode === "template"
+        ? selectedTemplate.name
+        : generatorDraft.projectName?.trim() || "Untitled Dungeon";
+    const nextOptions: DungeonOptions =
+      generatorMode === "template"
+        ? {
+            ...generatorDraft,
+            projectName,
+            seed: `TEMPLATE-${selectedTemplate.id.toUpperCase()}`,
+            width: selectedTemplate.width,
+            height: selectedTemplate.height,
+            levels: selectedTemplate.levels.length,
+            roomCount: Math.max(
+              1,
+              ...selectedTemplate.levels.map((level) => level.rooms.length),
+            ),
+            styles: [],
+            waterCoverage: 0,
+            naturalness: 0,
+            heightVariance: 0,
+          }
+        : {
+            ...generatorDraft,
+            projectName,
+            styles: [...generatorDraft.styles],
+          };
+    const nextFloors =
+      generatorMode === "blank"
+        ? createBlankDungeon(nextOptions)
+        : generatorMode === "template"
+          ? createTemplateDungeon(selectedTemplate.id, nextOptions.primaryBiome)
+          : generateDungeon(nextOptions);
     commitProject(
       (current) => ({
         ...current,
-        options: {
-          ...generatorDraft,
-          styles: [...generatorDraft.styles],
-        },
-        floors: generateDungeon(generatorDraft),
+        options: nextOptions,
+        floors: nextFloors,
       }),
-      "Generate dungeon",
+      generatorMode === "blank"
+        ? "Create blank dungeon"
+        : generatorMode === "template"
+          ? "Create template dungeon"
+          : "Generate dungeon",
     );
     setFloorIndex(0);
     setSelected(new Set());
@@ -2093,11 +2142,17 @@ export default function Home() {
     setInspectorMode("context");
     setTool("select");
     setActiveGroup("navigate");
+    setGeneratorMode(null);
     setCameraCommand((command) => ({
       id: command.id + 1,
       type: "fit",
     }));
-  }, [commitProject, generatorDraft]);
+  }, [
+    commitProject,
+    generatorDraft,
+    generatorMode,
+    selectedDungeonTemplate,
+  ]);
 
   const addLinkedLevel = useCallback(() => {
     if (floors.length >= 8) {
@@ -2294,18 +2349,29 @@ export default function Home() {
     }
   };
 
-  const openGenerator = () => {
+  const launchGenerator = () => {
     const currentOptions = projectRef.current.options;
     setGeneratorDraft({
       ...currentOptions,
       heightVariance: currentOptions.heightVariance ?? 12,
       styles: [...currentOptions.styles],
     });
+    setGeneratorMode(null);
     setSetupStep(0);
     setInspectorMode("generate");
     setGeneratorOpen(true);
     setFileMenuOpen(false);
     setLevelMenuOpen(false);
+  };
+
+  const openGenerator = () => {
+    if (dirty) {
+      setUnsavedWarningOpen(true);
+      setFileMenuOpen(false);
+      setLevelMenuOpen(false);
+      return;
+    }
+    launchGenerator();
   };
 
   const applyLightPresetValues = (fixture: LightFeature) => {
@@ -2371,7 +2437,12 @@ export default function Home() {
         ],
         { type: "application/json" },
       ),
-      "mythgrid-" + options.seed.toLowerCase() + ".json",
+      "mythgrid-" +
+        (options.projectName || options.seed)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") +
+        ".json",
     );
     setDirty(false);
     setFileMenuOpen(false);
@@ -2431,6 +2502,7 @@ export default function Home() {
         () => ({
           options: {
             ...parsed.options,
+            projectName: parsed.options.projectName || "Imported Dungeon",
             heightVariance: parsed.options.heightVariance ?? 12,
           },
           floors: normalizeWalkableFloorConnections(parsed.floors),
@@ -2518,6 +2590,10 @@ export default function Home() {
         if (event.key === "Escape") setShortcutOpen(false);
         return;
       }
+      if (unsavedWarningOpen) {
+        if (event.key === "Escape") setUnsavedWarningOpen(false);
+        return;
+      }
       if (generatorOpen) {
         if (event.key === "Escape") {
           setGeneratorOpen(false);
@@ -2584,9 +2660,19 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [floors.length, generatorOpen, redo, shortcutOpen, undo]);
+  }, [floors.length, generatorOpen, redo, shortcutOpen, undo, unsavedWarningOpen]);
 
-  const setupLabels = ["Environment", "Structure", "Style", "Review"];
+  const setupLabels =
+    generatorMode === "blank"
+      ? ["Start", "Details", "Review"]
+      : generatorMode === "template"
+        ? ["Start", "Biome", "Layout", "Review"]
+        : generatorMode === "random"
+          ? ["Start", "Environment", "Structure", "Style", "Review"]
+          : ["Start"];
+  const activeDungeonTemplate =
+    DUNGEON_TEMPLATES.find((template) => template.id === selectedDungeonTemplate) ??
+    DUNGEON_TEMPLATES[0];
   const mixedBiome =
     selectedTiles.length > 1 &&
     selectedTiles.some((tile) => tile.biome !== selectedTiles[0].biome);
@@ -2648,7 +2734,7 @@ export default function Home() {
         <button
           className="studio-brand"
           onClick={openGenerator}
-          aria-label="Open dungeon generator"
+          aria-label="Open new dungeon wizard"
         >
           <span className="brand-cube"><Box size={19} /></span>
           <span>
@@ -2659,7 +2745,9 @@ export default function Home() {
 
         <div className="project-state">
           <span className={dirty ? "state-dot is-dirty" : "state-dot"} />
-          <span>{dirty ? "Unsaved changes" : "Project saved"}</span>
+          <span>
+            {options.projectName || "Untitled Dungeon"} · {dirty ? "Unsaved changes" : "Project saved"}
+          </span>
         </div>
 
         <div className="history-controls">
@@ -2861,9 +2949,9 @@ export default function Home() {
           <button
             className="generate-command"
             onClick={openGenerator}
-            aria-label="Generate dungeon"
+            aria-label="Create a new dungeon"
           >
-            <WandSparkles size={16} /> <span className="command-label">Generate</span>
+            <Plus size={16} /> <span className="command-label">New Dungeon</span>
           </button>
           <button
             className="inspector-toggle"
@@ -3332,6 +3420,46 @@ export default function Home() {
           </div>
         </section>
 
+        {unsavedWarningOpen && (
+          <div className="modal-backdrop" role="presentation">
+            <section
+              className="unsaved-warning-dialog"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="unsaved-warning-title"
+              aria-describedby="unsaved-warning-copy"
+            >
+              <span className="warning-dialog-icon"><FileJson size={22} /></span>
+              <div>
+                <small>UNSAVED DUNGEON</small>
+                <h2 id="unsaved-warning-title">Save before starting over?</h2>
+                <p id="unsaved-warning-copy">
+                  You have unsaved changes in {options.projectName || "the current dungeon"}.
+                  Starting a new dungeon can replace this work.
+                </p>
+              </div>
+              <div className="warning-dialog-actions">
+                <button
+                  className="secondary-action"
+                  autoFocus
+                  onClick={() => setUnsavedWarningOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="primary-action"
+                  onClick={() => {
+                    setUnsavedWarningOpen(false);
+                    launchGenerator();
+                  }}
+                >
+                  Continue to New Dungeon
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
         {generatorOpen && (
           <button
             className="generator-backdrop"
@@ -3339,7 +3467,7 @@ export default function Home() {
               setGeneratorOpen(false);
               setInspectorMode("context");
             }}
-            aria-label="Cancel dungeon generation"
+            aria-label="Cancel new dungeon"
           />
         )}
 
@@ -3352,13 +3480,13 @@ export default function Home() {
             }
             role={generatorOpen ? "dialog" : undefined}
             aria-modal={generatorOpen ? true : undefined}
-            aria-label={generatorOpen ? "Dungeon generator" : undefined}
+            aria-label={generatorOpen ? "New dungeon wizard" : undefined}
           >
             <header className="inspector-heading">
               <span>
                 <small>
                   {inspectorMode === "generate"
-                    ? "DUNGEON GENERATOR"
+                    ? "NEW DUNGEON"
                     : inspectorMode === "library"
                       ? "ROOM LIBRARY"
                       : inspectorMode === "levels"
@@ -3398,7 +3526,11 @@ export default function Home() {
 
             {inspectorMode === "generate" && (
               <div className="inspector-content">
-                <nav className="setup-steps" aria-label="Generation steps">
+                <nav
+                  className="setup-steps"
+                  aria-label="New dungeon steps"
+                  style={{ gridTemplateColumns: `repeat(${setupLabels.length}, minmax(0, 1fr))` }}
+                >
                   {setupLabels.map((label, index) => (
                     <button
                       key={label}
@@ -3413,6 +3545,204 @@ export default function Home() {
                 </nav>
 
                 {setupStep === 0 && (
+                  <div className="form-stack">
+                    <div className="intro-copy">
+                      Choose how this dungeon should begin. Blank projects give
+                      you an empty canvas, templates provide a handcrafted
+                      layout, and random generation keeps the full procedural
+                      workflow.
+                    </div>
+                    <div className="new-dungeon-choices">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeneratorMode("blank");
+                          setGeneratorDraft((current) => ({
+                            ...current,
+                            projectName: "Untitled Dungeon",
+                          }));
+                          setSetupStep(1);
+                        }}
+                      >
+                        <span className="choice-icon"><Grid3X3 size={22} /></span>
+                        <span><strong>Blank</strong><small>Start with empty levels and build every room yourself.</small></span>
+                        <i>Canvas, levels, and name</i>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeneratorMode("template");
+                          setSetupStep(1);
+                        }}
+                      >
+                        <span className="choice-icon"><Layers3 size={22} /></span>
+                        <span><strong>Templates</strong><small>Choose a biome, then begin from a polished dungeon layout.</small></span>
+                        <i>{DUNGEON_TEMPLATES.length} handcrafted layouts</i>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeneratorMode("random");
+                          setSetupStep(1);
+                        }}
+                      >
+                        <span className="choice-icon"><Dices size={22} /></span>
+                        <span><strong>Random generation</strong><small>Use seeds, terrain controls, structure, and style settings.</small></span>
+                        <i>Full procedural wizard</i>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {generatorMode === "blank" && setupStep === 1 && (
+                  <div className="form-stack">
+                    <div className="intro-copy">
+                      Name the project and set the empty canvas shared by every
+                      level. You can add rooms and connectors in the editor.
+                    </div>
+                    <label>
+                      <span>Project name</span>
+                      <input
+                        value={generatorDraft.projectName || ""}
+                        maxLength={80}
+                        autoFocus
+                        onChange={(event) => updateOptions({ projectName: event.target.value })}
+                        placeholder="Untitled Dungeon"
+                      />
+                    </label>
+                    <div className="two-column-fields">
+                      <label>
+                        <span>Canvas width</span>
+                        <input
+                          type="number"
+                          min="8"
+                          max="64"
+                          value={generatorDraft.width}
+                          onChange={(event) => updateOptions({
+                            width: clamp(Number(event.target.value), 8, 64),
+                          })}
+                        />
+                      </label>
+                      <label>
+                        <span>Canvas height</span>
+                        <input
+                          type="number"
+                          min="8"
+                          max="48"
+                          value={generatorDraft.height}
+                          onChange={(event) => updateOptions({
+                            height: clamp(Number(event.target.value), 8, 48),
+                          })}
+                        />
+                      </label>
+                    </div>
+                    <label className="range-control">
+                      <span>Levels <output>{generatorDraft.levels}</output></span>
+                      <input
+                        type="range"
+                        min="1"
+                        max="8"
+                        value={generatorDraft.levels}
+                        onChange={(event) => updateOptions({ levels: Number(event.target.value) })}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {generatorMode === "blank" && setupStep === 2 && (
+                  <div className="review-panel">
+                    <div className="review-hero">
+                      <Grid3X3 size={22} />
+                      <strong>{generatorDraft.projectName?.trim() || "Untitled Dungeon"}</strong>
+                      <span>A clean canvas ready for manual dungeon building.</span>
+                    </div>
+                    <dl>
+                      <div><dt>Canvas</dt><dd>{generatorDraft.width} × {generatorDraft.height}</dd></div>
+                      <div><dt>Levels</dt><dd>{generatorDraft.levels}</dd></div>
+                      <div><dt>Starting tiles</dt><dd>Empty</dd></div>
+                    </dl>
+                  </div>
+                )}
+
+                {generatorMode === "template" && setupStep === 1 && (
+                  <div className="form-stack">
+                    <div className="intro-copy">
+                      Select the visual biome for the entire template. Every
+                      layout is biome-agnostic and will adopt this material set.
+                    </div>
+                    <fieldset className="biome-fieldset">
+                      <legend>Template biome</legend>
+                      <div className="biome-palette">
+                        {BIOMES.map((biome) => (
+                          <button
+                            key={biome.id}
+                            type="button"
+                            className={generatorDraft.primaryBiome === biome.id ? "is-active" : ""}
+                            style={{ "--biome": biome.color } as CSSProperties}
+                            onClick={() => updateOptions({ primaryBiome: biome.id })}
+                            aria-pressed={generatorDraft.primaryBiome === biome.id}
+                            aria-label={`Select ${biome.label} biome`}
+                          >
+                            <Image
+                              src={BIOME_ART_BY_ID[biome.id]}
+                              alt=""
+                              width={320}
+                              height={320}
+                              sizes="(max-width: 520px) 42vw, 144px"
+                              draggable={false}
+                              unoptimized
+                            />
+                            <span>{biome.label}</span>
+                            <i aria-hidden="true" />
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                  </div>
+                )}
+
+                {generatorMode === "template" && setupStep === 2 && (
+                  <div className="template-dungeon-grid">
+                    {DUNGEON_TEMPLATES.map((template) => (
+                      <button
+                        key={template.id}
+                        type="button"
+                        className={selectedDungeonTemplate === template.id ? "is-active" : ""}
+                        onClick={() => setSelectedDungeonTemplate(template.id)}
+                        aria-pressed={selectedDungeonTemplate === template.id}
+                      >
+                        <span className="template-card-heading">
+                          <strong>{template.name}</strong>
+                          {selectedDungeonTemplate === template.id && <Check size={14} />}
+                        </span>
+                        <small>{template.description}</small>
+                        <span className="template-card-meta">
+                          <i>{template.width} × {template.height}</i>
+                          <i>{template.levels.length} {template.levels.length === 1 ? "floor" : "floors"}</i>
+                          <i>{template.character}</i>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {generatorMode === "template" && setupStep === 3 && (
+                  <div className="review-panel">
+                    <div className="review-hero">
+                      <Layers3 size={22} />
+                      <strong>{activeDungeonTemplate.name}</strong>
+                      <span>{activeDungeonTemplate.description}</span>
+                    </div>
+                    <dl>
+                      <div><dt>Biome</dt><dd>{BIOME_BY_ID[generatorDraft.primaryBiome].label}</dd></div>
+                      <div><dt>Canvas</dt><dd>{activeDungeonTemplate.width} × {activeDungeonTemplate.height}</dd></div>
+                      <div><dt>Levels</dt><dd>{activeDungeonTemplate.levels.length}</dd></div>
+                      <div><dt>Layout</dt><dd>{activeDungeonTemplate.character}</dd></div>
+                    </dl>
+                  </div>
+                )}
+
+                {generatorMode === "random" && setupStep === 1 && (
                   <div className="form-stack">
                     <div className="intro-copy">
                       Choose the base material language and how much water the
@@ -3490,7 +3820,7 @@ export default function Home() {
                   </div>
                 )}
 
-                {setupStep === 1 && (
+                {generatorMode === "random" && setupStep === 2 && (
                   <div className="form-stack">
                     <div className="intro-copy">
                       Set the grid footprint, room density, and linked depth of
@@ -3601,7 +3931,7 @@ export default function Home() {
                   </div>
                 )}
 
-                {setupStep === 2 && (
+                {generatorMode === "random" && setupStep === 3 && (
                   <div className="style-sections">
                     <div className="intro-copy">
                       Choose one option per dimension. Every choice affects 3D
@@ -3634,7 +3964,7 @@ export default function Home() {
                   </div>
                 )}
 
-                {setupStep === 3 && (
+                {generatorMode === "random" && setupStep === 4 && (
                   <div className="review-panel">
                     <div className="review-hero">
                       <Sparkles size={22} />
@@ -3656,15 +3986,14 @@ export default function Home() {
                   </div>
                 )}
 
-                <div className="setup-actions">
+                {setupStep > 0 && <div className="setup-actions">
                   <button
                     className="secondary-action"
-                    disabled={setupStep === 0}
                     onClick={() => setSetupStep(Math.max(0, setupStep - 1))}
                   >
                     Back
                   </button>
-                  {setupStep < 3 ? (
+                  {setupStep < setupLabels.length - 1 ? (
                     <button
                       className="primary-action"
                       onClick={() => setSetupStep(setupStep + 1)}
@@ -3672,11 +4001,16 @@ export default function Home() {
                       Continue
                     </button>
                   ) : (
-                    <button className="primary-action" onClick={generate}>
-                      <WandSparkles size={15} /> Generate 3D dungeon
+                    <button className="primary-action" onClick={createNewDungeon}>
+                      {generatorMode === "blank" ? <Grid3X3 size={15} /> : generatorMode === "template" ? <Layers3 size={15} /> : <WandSparkles size={15} />}
+                      {generatorMode === "blank"
+                        ? "Create blank dungeon"
+                        : generatorMode === "template"
+                          ? "Use this template"
+                          : "Generate 3D dungeon"}
                     </button>
                   )}
-                </div>
+                </div>}
               </div>
             )}
 

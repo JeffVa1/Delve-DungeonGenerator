@@ -182,6 +182,7 @@ export interface DungeonFloor {
 }
 
 export interface DungeonOptions {
+  projectName?: string;
   seed: string;
   width: number;
   height: number;
@@ -200,6 +201,32 @@ export interface RoomTemplate {
   width: number;
   height: number;
   shape: "rect" | "round" | "cross";
+}
+
+interface DungeonTemplateRoom {
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shape: RoomTemplate["shape"];
+  elevation?: number;
+}
+
+interface DungeonTemplateLevel {
+  name: string;
+  rooms: readonly DungeonTemplateRoom[];
+  connections: readonly (readonly [number, number])[];
+}
+
+export interface DungeonTemplateDefinition {
+  id: string;
+  name: string;
+  description: string;
+  width: number;
+  height: number;
+  levels: readonly DungeonTemplateLevel[];
+  character: string;
 }
 
 export const BIOMES = [
@@ -227,6 +254,123 @@ export const ROOM_TEMPLATES = [
   { id: "shrine", name: "Wayside Shrine", width: 5, height: 5, shape: "round" },
   { id: "great-hall", name: "Great Hall", width: 12, height: 6, shape: "rect" },
 ] as const satisfies readonly RoomTemplate[];
+
+export const DUNGEON_TEMPLATES = [
+  {
+    id: "crossroads-keep",
+    name: "Crossroads Keep",
+    description: "A compact stronghold built around a commanding central vault and four distinct wings.",
+    width: 36,
+    height: 28,
+    character: "Symmetrical stronghold",
+    levels: [
+      {
+        name: "Crossroads Keep",
+        rooms: [
+          { name: "Crown Vault", x: 13, y: 9, width: 10, height: 10, shape: "cross" },
+          { name: "North Watch", x: 14, y: 2, width: 8, height: 6, shape: "rect" },
+          { name: "West Rotunda", x: 2, y: 10, width: 9, height: 8, shape: "round" },
+          { name: "East Hall", x: 25, y: 10, width: 9, height: 8, shape: "rect" },
+          { name: "Lower Shrine", x: 14, y: 20, width: 8, height: 6, shape: "round" },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3], [0, 4]],
+      },
+    ],
+  },
+  {
+    id: "pilgrims-descent",
+    name: "Pilgrim's Descent",
+    description: "A cinematic processional route with side chapels, a long gallery, and a grand final chamber.",
+    width: 46,
+    height: 30,
+    character: "Linear exploration",
+    levels: [
+      {
+        name: "The Processional",
+        rooms: [
+          { name: "Wayside Gate", x: 2, y: 10, width: 8, height: 9, shape: "round" },
+          { name: "Pilgrim Gallery", x: 12, y: 12, width: 17, height: 5, shape: "rect" },
+          { name: "Chapel of Echoes", x: 17, y: 3, width: 9, height: 7, shape: "round", elevation: 1 },
+          { name: "Reliquary", x: 17, y: 20, width: 9, height: 7, shape: "cross", elevation: -1 },
+          { name: "Final Audience", x: 33, y: 8, width: 11, height: 14, shape: "rect" },
+        ],
+        connections: [[0, 1], [1, 2], [1, 3], [1, 4]],
+      },
+    ],
+  },
+  {
+    id: "twin-sanctum",
+    name: "Twin Sanctum",
+    description: "Two linked floors that mirror and subvert one another around a shared vertical heart.",
+    width: 40,
+    height: 30,
+    character: "Mirrored two-floor delve",
+    levels: [
+      {
+        name: "Sanctum Above",
+        rooms: [
+          { name: "Upper Nexus", x: 15, y: 10, width: 10, height: 10, shape: "round" },
+          { name: "Hall of Oaths", x: 3, y: 11, width: 10, height: 8, shape: "rect" },
+          { name: "Hall of Offerings", x: 27, y: 11, width: 10, height: 8, shape: "rect" },
+          { name: "Crown Chapel", x: 15, y: 2, width: 10, height: 6, shape: "cross", elevation: 1 },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3]],
+      },
+      {
+        name: "Sanctum Below",
+        rooms: [
+          { name: "Lower Nexus", x: 15, y: 10, width: 10, height: 10, shape: "cross", elevation: -1 },
+          { name: "Broken Archive", x: 4, y: 3, width: 10, height: 8, shape: "rect" },
+          { name: "Hidden Treasury", x: 26, y: 3, width: 10, height: 8, shape: "round" },
+          { name: "Deep Reliquary", x: 14, y: 22, width: 12, height: 6, shape: "rect", elevation: -2 },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3]],
+      },
+    ],
+  },
+  {
+    id: "descending-crown",
+    name: "The Descending Crown",
+    description: "A sprawling three-floor campaign dungeon that narrows from royal halls into a dangerous inner sanctum.",
+    width: 48,
+    height: 36,
+    character: "Grand three-floor complex",
+    levels: [
+      {
+        name: "The Crown Court",
+        rooms: [
+          { name: "Grand Court", x: 17, y: 11, width: 14, height: 12, shape: "cross" },
+          { name: "Western Guard", x: 3, y: 12, width: 10, height: 9, shape: "rect" },
+          { name: "Eastern Guard", x: 35, y: 12, width: 10, height: 9, shape: "rect" },
+          { name: "Royal Vestibule", x: 18, y: 2, width: 12, height: 7, shape: "round", elevation: 1 },
+          { name: "Processional Hall", x: 18, y: 26, width: 12, height: 7, shape: "rect" },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3], [0, 4]],
+      },
+      {
+        name: "The Inner Ring",
+        rooms: [
+          { name: "Ring Nexus", x: 18, y: 12, width: 12, height: 12, shape: "round" },
+          { name: "Moon Archive", x: 4, y: 4, width: 11, height: 8, shape: "rect" },
+          { name: "Sun Archive", x: 33, y: 4, width: 11, height: 8, shape: "rect" },
+          { name: "Warden's Vault", x: 4, y: 25, width: 11, height: 8, shape: "cross", elevation: -1 },
+          { name: "Sealed Treasury", x: 33, y: 25, width: 11, height: 8, shape: "round", elevation: 1 },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3], [0, 4]],
+      },
+      {
+        name: "The Crown's Root",
+        rooms: [
+          { name: "Root Nexus", x: 18, y: 12, width: 12, height: 12, shape: "cross", elevation: -1 },
+          { name: "Forsaken Chapel", x: 5, y: 13, width: 10, height: 10, shape: "round", elevation: -1 },
+          { name: "Vault of Names", x: 33, y: 13, width: 10, height: 10, shape: "rect", elevation: -1 },
+          { name: "Heart Chamber", x: 18, y: 27, width: 12, height: 7, shape: "round", elevation: -2 },
+        ],
+        connections: [[0, 1], [0, 2], [0, 3]],
+      },
+    ],
+  },
+] as const satisfies readonly DungeonTemplateDefinition[];
 
 type Random = () => number;
 
@@ -334,6 +478,102 @@ export function generateDungeon(options: DungeonOptions): DungeonFloor[] {
     floors,
     options.primaryBiome,
     createRandom(`${options.seed || "luminous-depths"}:connectors`),
+  );
+  return floors;
+}
+
+export function createBlankDungeon(options: DungeonOptions): DungeonFloor[] {
+  const width = clamp(Math.floor(options.width), 8, 64);
+  const height = clamp(Math.floor(options.height), 8, 48);
+  const levels = clamp(Math.floor(options.levels), 1, 8);
+  return Array.from({ length: levels }, (_, index) => ({
+    id: `floor-${index + 1}`,
+    name: levels === 1 ? "Blank Canvas" : `Level ${index + 1}`,
+    index,
+    width,
+    height,
+    tiles: Array.from({ length: width * height }, (): Tile => ({
+      kind: "void",
+      biome: options.primaryBiome,
+      wallBiome: options.primaryBiome,
+      elevation: 0,
+      connected: true,
+    })),
+    rooms: [],
+    connectors: [],
+  }));
+}
+
+export function createTemplateDungeon(
+  templateId: string,
+  biome: BiomeId,
+): DungeonFloor[] {
+  const template =
+    DUNGEON_TEMPLATES.find((entry) => entry.id === templateId) ??
+    DUNGEON_TEMPLATES[0];
+  const floors = template.levels.map((level, floorIndex) => {
+    const random = createRandom(`${template.id}:${biome}:floor:${floorIndex}`);
+    const tiles: Tile[] = Array.from(
+      { length: template.width * template.height },
+      (): Tile => ({
+        kind: "void",
+        biome,
+        wallBiome: biome,
+        elevation: 0,
+        connected: true,
+      }),
+    );
+    const placed = level.rooms.map((blueprint, roomIndex) => {
+      const blueprintRoom: DungeonTemplateRoom = blueprint;
+      const room: Room = {
+        id: `floor-${floorIndex + 1}-template-room-${roomIndex + 1}`,
+        name: blueprintRoom.name,
+        x: blueprintRoom.x,
+        y: blueprintRoom.y,
+        width: blueprintRoom.width,
+        height: blueprintRoom.height,
+        biome,
+      };
+      return {
+        room,
+        shape: blueprintRoom.shape,
+        elevation: blueprintRoom.elevation ?? 0,
+      } satisfies PlacedRoom;
+    });
+    for (const room of placed) {
+      carveRoom(tiles, room, template.width, template.height, 0, 0, random);
+    }
+    for (const [fromIndex, toIndex] of level.connections) {
+      const from = placed[fromIndex];
+      const to = placed[toIndex];
+      if (from && to) {
+        carveCorridor(
+          tiles,
+          from,
+          to,
+          template.width,
+          template.height,
+          0.12,
+          random,
+        );
+      }
+    }
+    addRoomFeatures(tiles, placed, template.width, random);
+    return {
+      id: `floor-${floorIndex + 1}`,
+      name: level.name,
+      index: floorIndex,
+      width: template.width,
+      height: template.height,
+      tiles,
+      rooms: placed.map(({ room }) => room),
+      connectors: [],
+    } satisfies DungeonFloor;
+  });
+  alignFloorConnectors(
+    floors,
+    biome,
+    createRandom(`${template.id}:${biome}:connectors`),
   );
   return floors;
 }
