@@ -1,0 +1,15 @@
+License: CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+The files in this directory were downloaded from the following OpenGameArt
+asset pages, each of which identifies the asset as CC0:
+
+- altar_1_*.obj: https://opengameart.org/content/bloody-altar
+- gibs_1_*.obj: https://opengameart.org/content/3d-dungeon-debris-gibs
+- skull_1_*.obj and bones_1_*.obj:
+  https://opengameart.org/content/3d-dungeon-debris-skull-and-bones
+- chandelier.obj: https://opengameart.org/content/chandelier
+
+Attribution is appreciated but is not required by CC0. This provenance file is
+kept with the redistributed models so their source and commercial-use status can
+be audited later.

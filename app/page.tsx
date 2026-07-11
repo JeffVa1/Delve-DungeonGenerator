@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
 import Image from "next/image";
 import {
@@ -63,6 +63,7 @@ import {
   ROOM_TEMPLATES,
   createBlankDungeon,
   createTemplateDungeon,
+  deleteDungeonLevel,
   generateDungeon,
   paintTiles,
   stampRoom,
@@ -92,6 +93,12 @@ import {
   type FeatureCategoryId,
 } from "@/lib/editor-catalog";
 import { EXPANSION_LIGHT_ASSETS } from "@/lib/asset-expansion";
+import {
+  getModelFootprint,
+  occupiedPlacementIndices,
+  placementAnchorAtIndex,
+  placementCells,
+} from "@/lib/model-assets";
 
 type ToolGroupId =
   | "navigate"
@@ -104,7 +111,6 @@ type InspectorMode = "generate" | "context" | "library" | "levels";
 type SelectionMode = "rectangle" | "room" | "connected";
 type SelectionScope = "selection" | "room" | "level" | "dungeon";
 type ElevationMode = "absolute" | "raise" | "lower";
-type AssetLibraryScope = "expansion" | "all" | "core";
 type NewDungeonMode = "blank" | "template" | "random";
 
 interface ProjectState {
@@ -255,6 +261,13 @@ const TOOL_GROUPS: Array<{
         hint: "Choose a template, then click or drag it into the scene.",
       },
       {
+        id: "select-layout",
+        label: "Select",
+        icon: MousePointer2,
+        shortcut: "V",
+        hint: "Select layout tiles and rooms to edit their properties.",
+      },
+      {
         id: "erase",
         label: "Erase",
         icon: Eraser,
@@ -303,6 +316,13 @@ const TOOL_GROUPS: Array<{
         shortcut: "G",
         hint: "Preview the affected area, then release to grade its height.",
       },
+      {
+        id: "select-terrain",
+        label: "Select",
+        icon: MousePointer2,
+        shortcut: "V",
+        hint: "Select existing terrain to edit its material and elevation.",
+      },
     ],
   },
   {
@@ -325,6 +345,27 @@ const TOOL_GROUPS: Array<{
         hint: "Place a paired stair, ladder, hole, arch, or portal.",
       },
       {
+        id: "dungeon-entrance",
+        label: "Dungeon entrance",
+        icon: DoorOpen,
+        shortcut: "N",
+        hint: "Place a fortified entrance structure on a walkable tile.",
+      },
+      {
+        id: "dungeon-exit",
+        label: "Dungeon exit",
+        icon: MapPin,
+        shortcut: "O",
+        hint: "Place a visible exit structure on a walkable tile.",
+      },
+      {
+        id: "select-structure",
+        label: "Select",
+        icon: MousePointer2,
+        shortcut: "V",
+        hint: "Select an existing door, connector, entrance, or exit.",
+      },
+      {
         id: "erase-structures",
         label: "Erase structures",
         icon: Eraser,
@@ -343,7 +384,14 @@ const TOOL_GROUPS: Array<{
         label: "Feature",
         icon: Sparkles,
         shortcut: "P",
-        hint: "Preview a prop, then release to place it on one tile.",
+        hint: "Move a grid-snapped ghost, then click or release to place it.",
+      },
+      {
+        id: "select-feature",
+        label: "Select",
+        icon: MousePointer2,
+        shortcut: "V",
+        hint: "Select an existing feature or light and edit its appearance.",
       },
       {
         id: "erase-features",
@@ -396,6 +444,24 @@ const CONNECTOR_OPTIONS: Array<{ id: ConnectorKind; label: string }> = [
 const FEATURES = FEATURE_DEFINITIONS.filter(
   (feature) => feature.kind === "object",
 );
+
+const DUNGEON_STRUCTURES = [
+  { id: "dungeon-entrance" as const, label: "Dungeon entrance" },
+  { id: "dungeon-exit" as const, label: "Dungeon exit" },
+];
+
+const DUNGEON_STRUCTURE_IDS = new Set<FeatureId>(
+  DUNGEON_STRUCTURES.map((structure) => structure.id),
+);
+
+const FEATURE_OBJECT_IDS = new Set<FeatureId>(
+  FEATURES.map((feature) => feature.id as FeatureId),
+);
+
+const EDITABLE_FEATURE_IDS = new Set<FeatureId>([
+  ...FEATURE_OBJECT_IDS,
+  ...DUNGEON_STRUCTURE_IDS,
+]);
 
 const FEATURE_BY_KEY = Object.fromEntries(
   FEATURE_DEFINITIONS.map((feature) => [feature.key, feature]),
@@ -459,6 +525,10 @@ const BIOME_BY_ID = Object.fromEntries(
 const TOOL_BY_ID = Object.fromEntries(
   TOOL_GROUPS.flatMap((group) => group.tools.map((tool) => [tool.id, tool])),
 ) as Record<ViewportTool, (typeof TOOL_GROUPS)[number]["tools"][number]>;
+
+function isSelectionTool(tool: ViewportTool) {
+  return tool === "select" || tool.startsWith("select-");
+}
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value));
@@ -583,6 +653,7 @@ function validateProjectFile(value: unknown): value is {
   const validFeatures = new Set([
     "door",
     ...CONNECTOR_OPTIONS.map((option) => option.id),
+    ...DUNGEON_STRUCTURE_IDS,
     ...FEATURES.map((feature) => feature.id),
   ]);
   const validConnectors = new Set(CONNECTOR_OPTIONS.map((option) => option.id));
@@ -742,6 +813,21 @@ function validateProjectFile(value: unknown): value is {
           typeof appearance.saturation === "number" &&
           appearance.saturation >= 0 &&
           appearance.saturation <= 200 &&
+          (appearance.rotation === undefined ||
+            (typeof appearance.rotation === "number" &&
+              Number.isFinite(appearance.rotation) &&
+              appearance.rotation >= 0 &&
+              appearance.rotation < 360)) &&
+          (appearance.footprint === undefined ||
+            (isRecord(appearance.footprint) &&
+              typeof appearance.footprint.width === "number" &&
+              Number.isInteger(appearance.footprint.width) &&
+              appearance.footprint.width >= 1 &&
+              appearance.footprint.width <= 4 &&
+              typeof appearance.footprint.height === "number" &&
+              Number.isInteger(appearance.footprint.height) &&
+              appearance.footprint.height >= 1 &&
+              appearance.footprint.height <= 4)) &&
           typeof appearance.variation === "number" &&
           appearance.variation >= 0 &&
           appearance.variation <= 100 &&
@@ -947,8 +1033,6 @@ export default function Home() {
     useState<SurfaceStyleId>("floor-dark-oak-parquet");
   const [paintWallStyle, setPaintWallStyle] =
     useState<SurfaceStyleId>("wall-red-clay-brickwork");
-  const [surfaceLibraryScope, setSurfaceLibraryScope] =
-    useState<AssetLibraryScope>("expansion");
   const [materialRandomness, setMaterialRandomness] = useState(28);
   const [paintElevation, setPaintElevation] = useState(1);
   const [overrideFloorElevation, setOverrideFloorElevation] = useState(false);
@@ -964,11 +1048,10 @@ export default function Home() {
     useState("object:amethyst-fan");
   const [featureCategory, setFeatureCategory] =
     useState<FeatureCategoryId>("crystals");
-  const [featureLibraryScope, setFeatureLibraryScope] =
-    useState<AssetLibraryScope>("expansion");
   const [featureBiome, setFeatureBiome] = useState<BiomeId>("crystal");
   const [featureHue, setFeatureHue] = useState(0);
   const [featureSaturation, setFeatureSaturation] = useState(100);
+  const [featureRotation, setFeatureRotation] = useState(0);
   const [featureVariation, setFeatureVariation] = useState(55);
   const [doorStyle, setDoorStyle] =
     useState<TileDoorConfig["style"]>("wood");
@@ -1059,24 +1142,70 @@ export default function Home() {
   const activeTool = TOOL_BY_ID[tool];
   const selectedFeatureDefinition =
     FEATURE_BY_KEY[featureSelectionKey] ?? FEATURE_DEFINITIONS[0];
+  const placementPreview = useMemo(() => {
+    let feature: FeatureId | ConnectorKind | LightFeature | "door" | null = null;
+    let kind: "feature" | "light" = "feature";
+    let rotation = featureRotation;
+    if (tool === "feature") {
+      feature = selectedFeatureDefinition.id as FeatureId | LightFeature;
+      kind = selectedFeatureDefinition.kind === "light" ? "light" : "feature";
+    } else if (tool === "lighting" && lightingPanel === "fixtures") {
+      feature = lightType;
+      kind = "light";
+    } else if (tool === "connector") {
+      feature = connectorKind;
+      rotation = 0;
+    } else if (
+      tool === "door" ||
+      tool === "dungeon-entrance" ||
+      tool === "dungeon-exit"
+    ) {
+      feature = tool;
+      if (tool === "door") rotation = 0;
+    }
+    if (!feature) return undefined;
+    return {
+      feature,
+      kind,
+      appearance: {
+        biome: featureBiome,
+        footprint: getModelFootprint(feature, rotation),
+        hue: featureHue,
+        saturation: featureSaturation,
+        rotation,
+        variation: featureVariation,
+        variant: 0,
+      } satisfies TileFeatureConfig,
+    };
+  }, [
+    connectorKind,
+    featureBiome,
+    featureHue,
+    featureRotation,
+    featureSaturation,
+    featureVariation,
+    lightingPanel,
+    lightType,
+    selectedFeatureDefinition.id,
+    selectedFeatureDefinition.kind,
+    tool,
+  ]);
+  const placementFootprintLabel = placementPreview
+    ? `${placementPreview.appearance.footprint?.width ?? 1} × ${placementPreview.appearance.footprint?.height ?? 1} ${
+        (placementPreview.appearance.footprint?.width ?? 1) === 1 &&
+        (placementPreview.appearance.footprint?.height ?? 1) === 1
+          ? "tile"
+          : "tiles"
+      }`
+    : "1 × 1 tile";
   const categoryFeatureDefinitions = FEATURE_DEFINITIONS.filter(
     (feature) => feature.category === featureCategory,
   );
-  const visibleFeatureDefinitions = categoryFeatureDefinitions.filter(
-    (feature) =>
-      featureLibraryScope === "all" ||
-      feature.collection === featureLibraryScope,
-  );
+  const visibleFeatureDefinitions = categoryFeatureDefinitions;
   const applicableSurfaceStyles = SURFACE_STYLES.filter((style) =>
     tool === "wall-biome" ? style.layer !== "floor" : style.layer !== "wall",
   );
-  const visibleSurfaceStyles = applicableSurfaceStyles.filter((style) =>
-    surfaceLibraryScope === "all"
-      ? true
-      : surfaceLibraryScope === "expansion"
-        ? style.atlas === "expansion"
-        : style.atlas !== "expansion",
-  );
+  const visibleSurfaceStyles = applicableSurfaceStyles;
   const selectedIndices = useMemo(() => Array.from(selected), [selected]);
   const selectedTiles = useMemo(
     () =>
@@ -1191,7 +1320,14 @@ export default function Home() {
         setFeatureBiome(placedAppearance.biome);
         setFeatureHue(placedAppearance.hue);
         setFeatureSaturation(placedAppearance.saturation);
+        setFeatureRotation(placedAppearance.rotation ?? 0);
         setFeatureVariation(placedAppearance.variation);
+      } else if (placedDefinition) {
+        setFeatureBiome(first.biome);
+        setFeatureHue(0);
+        setFeatureSaturation(100);
+        setFeatureRotation(0);
+        setFeatureVariation(45);
       }
       if (first.feature === "door" && first.door) {
         setDoorStyle(first.door.style);
@@ -1209,6 +1345,62 @@ export default function Home() {
   const announce = useCallback((message: string) => {
     setStatus(message);
   }, []);
+
+  const selectForActiveTool = useCallback(
+    (next: Set<number>) => {
+      let filtered = next;
+      if (tool === "select-feature") {
+        filtered = new Set(
+          [...next].flatMap((index) => {
+            const featureAnchor = placementAnchorAtIndex(currentFloor, index);
+            const lightAnchor = placementAnchorAtIndex(currentFloor, index, "light");
+            const anchors: number[] = [];
+            if (
+              featureAnchor !== null &&
+              FEATURE_OBJECT_IDS.has(
+                currentFloor.tiles[featureAnchor]?.feature as FeatureId,
+              )
+            ) {
+              anchors.push(featureAnchor);
+            }
+            if (lightAnchor !== null) anchors.push(lightAnchor);
+            return anchors;
+          }),
+        );
+      } else if (tool === "select-structure") {
+        filtered = new Set(
+          [...next].flatMap((index) => {
+            const anchor = placementAnchorAtIndex(currentFloor, index);
+            if (anchor === null) return [];
+            const feature = currentFloor.tiles[anchor]?.feature;
+            return Boolean(
+              feature === "door" ||
+                DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
+                CONNECTOR_OPTIONS.some((option) => option.id === feature),
+            )
+              ? [anchor]
+              : [];
+          }),
+        );
+      } else if (tool === "select-terrain") {
+        filtered = new Set(
+          [...next].filter((index) => currentFloor.tiles[index]?.kind !== "void"),
+        );
+      }
+      updateSelection(filtered);
+      if (next.size && !filtered.size && tool !== "select-layout") {
+        announce(
+          tool === "select-feature"
+            ? "Select a placed feature or light"
+            : tool === "select-structure"
+              ? "Select a placed structure"
+              : "Select existing terrain",
+        );
+      }
+      return filtered;
+    },
+    [announce, currentFloor, tool, updateSelection],
+  );
 
   const commitProject = useCallback(
     (
@@ -1349,6 +1541,42 @@ export default function Home() {
             ? safeFloorIndex + 1
             : safeFloorIndex - 1;
       }
+      const targetFloor = floors[targetIndex];
+      const sourceFootprint = getModelFootprint(connectorKind, 0);
+      const targetKind = reciprocalConnector(connectorKind);
+      const targetFootprint = getModelFootprint(targetKind, 0);
+      const sourceCells = placementCells(
+        index,
+        sourceFloor.width,
+        sourceFloor.height,
+        sourceFootprint,
+      );
+      const targetAnchor = tileIndex(x, y, targetFloor.width);
+      const targetCells = placementCells(
+        targetAnchor,
+        targetFloor.width,
+        targetFloor.height,
+        targetFootprint,
+      );
+      const sourceOccupied = occupiedPlacementIndices(sourceFloor);
+      const targetOccupied = occupiedPlacementIndices(targetFloor);
+      const placementInvalid =
+        sourceCells.some(
+          (cell) =>
+            cell.index === null ||
+            sourceFloor.tiles[cell.index]?.kind === "void" ||
+            sourceOccupied.has(cell.index),
+        ) ||
+        targetCells.some(
+          (cell) =>
+            cell.index === null ||
+            targetFloor.tiles[cell.index]?.kind === "void" ||
+            targetOccupied.has(cell.index),
+        );
+      if (placementInvalid) {
+        announce("That connector needs clear walkable space on both linked levels");
+        return;
+      }
       commitProject(
         (current) => {
           const oldTargetIds = new Set(
@@ -1403,6 +1631,18 @@ export default function Home() {
                 {
                   kind: "floor",
                   feature,
+                  featureConfig: {
+                    biome: next.tiles[tileIndex(x, y, next.width)]?.biome ?? "stone",
+                    footprint:
+                      indexOfFloor === safeFloorIndex
+                        ? sourceFootprint
+                        : targetFootprint,
+                    hue: 0,
+                    saturation: 100,
+                    rotation: 0,
+                    variation: 30,
+                    variant: Math.abs((x + 1) * 73856093 ^ (y + 1) * 19349663),
+                  },
                   door: undefined,
                   liquid: undefined,
                 },
@@ -1498,14 +1738,22 @@ export default function Home() {
         placeConnector(rawIndices[0]);
         return;
       }
+      const existingSurfaceTools: ViewportTool[] = [
+        "lighting",
+        "feature",
+        "dungeon-entrance",
+        "dungeon-exit",
+        "floor-biome",
+        "wall-biome",
+      ];
       const indices =
-        ["lighting", "feature", "floor-biome", "wall-biome"].includes(tool)
+        existingSurfaceTools.includes(tool)
           ? rawIndices.filter(
               (index) => currentFloor.tiles[index]?.kind !== "void",
             )
           : rawIndices;
       if (
-        ["lighting", "feature", "floor-biome", "wall-biome"].includes(tool) &&
+        existingSurfaceTools.includes(tool) &&
         !indices.length
       ) {
         announce("Use this tool on an existing dungeon surface");
@@ -1516,9 +1764,20 @@ export default function Home() {
         return;
       }
       if (tool === "erase-lighting") {
+        const lightIndices = [
+          ...new Set(
+            indices
+              .map((index) => placementAnchorAtIndex(currentFloor, index, "light"))
+              .filter((index): index is number => index !== null),
+          ),
+        ];
+        if (!lightIndices.length) {
+          announce("No removable lighting in this stroke");
+          return;
+        }
         commitCurrentFloor(
           (floor) =>
-            paintTiles(floor, indices, {
+            paintTiles(floor, lightIndices, {
               lightFixture: undefined,
               light: undefined,
               lightFeatureConfig: undefined,
@@ -1529,9 +1788,19 @@ export default function Home() {
         return;
       }
       if (tool === "erase-features") {
-        const featureIndices = indices.filter((index) =>
-          FEATURES.some((feature) => feature.id === currentFloor.tiles[index]?.feature),
-        );
+        const featureIndices = [
+          ...new Set(
+            indices
+              .map((index) => placementAnchorAtIndex(currentFloor, index))
+              .filter(
+                (index): index is number =>
+                  index !== null &&
+                  FEATURES.some(
+                    (feature) => feature.id === currentFloor.tiles[index]?.feature,
+                  ),
+              ),
+          ),
+        ];
         if (!featureIndices.length) {
           announce("No removable features in this stroke");
           return;
@@ -1548,13 +1817,21 @@ export default function Home() {
         return;
       }
       if (tool === "erase-structures") {
-        const structureIndices = indices.filter((index) => {
-          const feature = currentFloor.tiles[index]?.feature;
-          return (
-            feature === "door" ||
-            CONNECTOR_OPTIONS.some((option) => option.id === feature)
-          );
-        });
+        const structureIndices = [
+          ...new Set(
+            indices
+              .map((index) => placementAnchorAtIndex(currentFloor, index))
+              .filter((index): index is number => {
+                if (index === null) return false;
+                const feature = currentFloor.tiles[index]?.feature;
+                return (
+                  feature === "door" ||
+                  DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
+                  CONNECTOR_OPTIONS.some((option) => option.id === feature)
+                );
+              }),
+          ),
+        ];
         if (!structureIndices.length) {
           announce("No doors or connectors in this stroke");
           return;
@@ -1632,6 +1909,12 @@ export default function Home() {
       }
       let patch: Partial<Tile> | null = null;
       let label = "Edit tiles";
+      let modelPlacement:
+        | {
+            footprint: { width: number; height: number };
+            layer: "feature" | "light";
+          }
+        | null = null;
       if (tool === "floor") {
         const selectedElevation = selectedIndices
           .map((index) => currentFloor.tiles[index])
@@ -1706,9 +1989,19 @@ export default function Home() {
         patch = { elevation: paintElevation };
         label = "Set elevation";
       } else if (tool === "door") {
+        const footprint = getModelFootprint("door", 0);
         patch = {
           kind: "floor",
           feature: "door",
+          featureConfig: {
+            biome: currentFloor.tiles[indices[0]]?.biome ?? "stone",
+            footprint,
+            hue: 0,
+            saturation: 100,
+            rotation: 0,
+            variation: 35,
+            variant: Math.floor(Math.random() * 1_000_000),
+          },
           door: {
             style: doorStyle,
             state: doorState,
@@ -1716,12 +2009,38 @@ export default function Home() {
           },
           liquid: undefined,
         };
+        modelPlacement = { footprint, layer: "feature" };
         label = "Place door";
+      } else if (tool === "dungeon-entrance" || tool === "dungeon-exit") {
+        const footprint = getModelFootprint(tool, featureRotation);
+        patch = {
+          kind: "floor",
+          feature: tool,
+          featureConfig: {
+            biome: featureBiome,
+            footprint,
+            hue: featureHue,
+            saturation: featureSaturation,
+            rotation: featureRotation,
+            variation: featureVariation,
+            variant: Math.floor(Math.random() * 1_000_000),
+          },
+          door: undefined,
+          liquid: undefined,
+        };
+        modelPlacement = { footprint, layer: "feature" };
+        label = tool === "dungeon-entrance" ? "Place dungeon entrance" : "Place dungeon exit";
       } else if (tool === "feature") {
+        const selectedId = selectedFeatureDefinition.id as
+          | FeatureId
+          | LightFeature;
+        const footprint = getModelFootprint(selectedId, featureRotation);
         const appearance: TileFeatureConfig = {
           biome: featureBiome,
+          footprint,
           hue: featureHue,
           saturation: featureSaturation,
+          rotation: featureRotation,
           variation: featureVariation,
           variant: Math.floor(Math.random() * 1_000_000),
         };
@@ -1741,17 +2060,29 @@ export default function Home() {
               orientation: lightOrientation,
             },
           };
+          modelPlacement = { footprint, layer: "light" };
         } else {
           patch = {
             feature: selectedFeatureDefinition.id as FeatureId,
             featureConfig: appearance,
             door: undefined,
           };
+          modelPlacement = { footprint, layer: "feature" };
         }
         label = "Place " + selectedFeatureDefinition.label;
       } else if (tool === "lighting") {
+        const footprint = getModelFootprint(lightType, featureRotation);
         patch = {
           lightFixture: lightType,
+          lightFeatureConfig: {
+            biome: featureBiome,
+            footprint,
+            hue: featureHue,
+            saturation: featureSaturation,
+            rotation: featureRotation,
+            variation: featureVariation,
+            variant: Math.floor(Math.random() * 1_000_000),
+          },
           light: {
             color: lightColor,
             intensity: lightIntensity,
@@ -1761,15 +2092,46 @@ export default function Home() {
             orientation: lightOrientation,
           },
         };
+        modelPlacement = { footprint, layer: "light" };
         label =
           "Place " +
           (LIGHTING_OPTIONS.find((option) => option.id === lightType)?.label ||
             "light");
       }
       if (!patch) return;
+      if (modelPlacement) {
+        const anchorIndex = indices[0];
+        const occupied = occupiedPlacementIndices(
+          currentFloor,
+          modelPlacement.layer,
+        );
+        const cells = placementCells(
+          anchorIndex,
+          currentFloor.width,
+          currentFloor.height,
+          modelPlacement.footprint,
+        );
+        const blocked = cells.some(
+          (cell) =>
+            cell.index === null ||
+            currentFloor.tiles[cell.index]?.kind === "void" ||
+            occupied.has(cell.index),
+        );
+        if (blocked) {
+          announce(
+            `That ${modelPlacement.footprint.width}×${modelPlacement.footprint.height} footprint needs clear walkable space`,
+          );
+          return;
+        }
+        commitCurrentFloor(
+          (floor) => paintTiles(floor, [anchorIndex], patch || {}),
+          label,
+          `place-${modelPlacement.layer}`,
+        );
+        return;
+      }
       if (
-        ["water", "lava", "door"].includes(tool) ||
-        (tool === "feature" && selectedFeatureDefinition.kind === "object")
+        ["water", "lava"].includes(tool)
       ) {
         commitProject(
           (current) =>
@@ -1792,8 +2154,7 @@ export default function Home() {
       commitProject,
       commitCurrentFloor,
       connectedTextures,
-      currentFloor.width,
-      currentFloor.tiles,
+      currentFloor,
       doorOrientation,
       doorState,
       doorStyle,
@@ -1801,6 +2162,7 @@ export default function Home() {
       elevationStep,
       featureBiome,
       featureHue,
+      featureRotation,
       featureSaturation,
       featureVariation,
       lavaColor,
@@ -2037,11 +2399,10 @@ export default function Home() {
   ]);
 
   const applySelectedFeatureAppearance = useCallback(() => {
-    const featureIds = new Set(FEATURES.map((feature) => feature.id));
     const targetIndices = selectedIndices.filter((index) => {
       const tile = currentFloor.tiles[index];
       return Boolean(
-        (tile?.feature && featureIds.has(tile.feature as FeatureId)) ||
+        (tile?.feature && EDITABLE_FEATURE_IDS.has(tile.feature as FeatureId)) ||
           tile?.lightFixture,
       );
     });
@@ -2060,10 +2421,11 @@ export default function Home() {
             biome: featureBiome,
             hue: featureHue,
             saturation: featureSaturation,
+            rotation: featureRotation,
             variation: featureVariation,
             variant: existing?.variant ?? Math.floor(Math.random() * 1_000_000),
           });
-          if (tile.feature && featureIds.has(tile.feature as FeatureId)) {
+          if (tile.feature && EDITABLE_FEATURE_IDS.has(tile.feature as FeatureId)) {
             next.featureConfig = appearance(tile.featureConfig);
           }
           if (tile.lightFixture) {
@@ -2080,6 +2442,7 @@ export default function Home() {
     currentFloor.tiles,
     featureBiome,
     featureHue,
+    featureRotation,
     featureSaturation,
     featureVariation,
     selectedIndices,
@@ -2273,6 +2636,38 @@ export default function Home() {
     setFloorIndex(nextLevels - 1);
     setSelected(new Set());
   }, [announce, commitProject, floors, options]);
+
+  const deleteLevel = useCallback(
+    (levelIndex: number) => {
+      if (floors.length <= 1) {
+        announce("A dungeon must keep at least one level");
+        return;
+      }
+      const removed = floors[levelIndex];
+      if (!removed) return;
+      commitProject(
+        (current) => {
+          const nextFloors = deleteDungeonLevel(current.floors, levelIndex);
+          return {
+            ...current,
+            options: { ...current.options, levels: nextFloors.length },
+            floors: nextFloors,
+          };
+        },
+        "Delete " + removed.name,
+      );
+      setFloorIndex((current) =>
+        current > levelIndex
+          ? current - 1
+          : current === levelIndex
+            ? Math.min(levelIndex, floors.length - 2)
+            : current,
+      );
+      setSelected(new Set());
+      announce("Deleted " + removed.name);
+    },
+    [announce, commitProject, floors],
+  );
 
   const duplicateSelectedRoom = useCallback(() => {
     if (!selectedRoom) return;
@@ -2572,6 +2967,8 @@ export default function Home() {
       g: "elevation",
       d: "door",
       k: "connector",
+      n: "dungeon-entrance",
+      o: "dungeon-exit",
       p: "feature",
       i: "lighting",
       x: "erase",
@@ -2698,6 +3095,9 @@ export default function Home() {
     (connector) => connector.x === infoX && connector.y === infoY,
   );
   const infoFeature = FEATURES.find((feature) => feature.id === infoTile?.feature);
+  const infoStructure = DUNGEON_STRUCTURES.find(
+    (structure) => structure.id === infoTile?.feature,
+  );
   const infoLight = LIGHTING_OPTIONS.find(
     (light) => light.id === infoTile?.lightFixture,
   );
@@ -2976,38 +3376,44 @@ export default function Home() {
         }
       >
         <nav className="group-rail" aria-label="Editor tool groups">
-          {TOOL_GROUPS.map((group) => {
+          {TOOL_GROUPS.map((group, groupIndex) => {
             const Icon = group.icon;
             const active = activeGroup === group.id;
             return (
-              <button
-                key={group.id}
-                className={active ? "is-active" : ""}
-                onClick={() => {
-                  setActiveGroup(group.id);
-                  if (!group.tools.some((entry) => entry.id === tool)) {
-                    changeTool(group.tools[0].id);
-                  }
-                }}
-                aria-pressed={active}
-                data-tip={group.label}
-              >
-                <Icon size={19} />
-                <span>{group.label}</span>
-              </button>
+              <Fragment key={group.id}>
+                {groupIndex === 2 && (
+                  <button
+                    className={inspectorMode === "levels" ? "is-active" : ""}
+                    onClick={() => {
+                      setInspectorMode("levels");
+                      setInspectorOpen(true);
+                    }}
+                    aria-pressed={inspectorMode === "levels"}
+                    data-tip="Level manager"
+                  >
+                    <Layers3 size={19} />
+                    <span>Levels</span>
+                  </button>
+                )}
+                <button
+                  className={active && inspectorMode !== "levels" ? "is-active" : ""}
+                  onClick={() => {
+                    setActiveGroup(group.id);
+                    if (!group.tools.some((entry) => entry.id === tool)) {
+                      changeTool(group.tools[0].id);
+                    } else {
+                      setInspectorMode("context");
+                    }
+                  }}
+                  aria-pressed={active && inspectorMode !== "levels"}
+                  data-tip={group.label}
+                >
+                  <Icon size={19} />
+                  <span>{group.label}</span>
+                </button>
+              </Fragment>
             );
           })}
-          <div className="rail-fill" />
-          <button
-            onClick={() => {
-              setInspectorMode("levels");
-              setInspectorOpen(true);
-            }}
-            data-tip="Level manager"
-          >
-            <Layers3 size={19} />
-            <span>Levels</span>
-          </button>
         </nav>
 
         <section className="viewport-column">
@@ -3061,7 +3467,7 @@ export default function Home() {
             </div>
 
             <div className="inline-options">
-              {tool === "select" && (
+              {isSelectionTool(tool) && (
                 <label>
                   <span>Selection</span>
                   <select
@@ -3076,13 +3482,14 @@ export default function Home() {
                   </select>
                 </label>
               )}
-              {![
-                "select",
+              {!isSelectionTool(tool) && ![
                 "pan",
                 "room",
                 "connector",
                 "feature",
                 "door",
+                "dungeon-entrance",
+                "dungeon-exit",
                 "lighting",
               ].includes(tool) && (
                 <label className="brush-size">
@@ -3195,14 +3602,15 @@ export default function Home() {
                 height: activeRoomTemplate.height,
                 shape: activeRoomTemplate.shape,
               }}
+              placementPreview={placementPreview}
               cameraCommand={cameraCommand}
               globalLighting={globalLighting}
               maxDynamicLights={24}
               lightingPlacementEnabled={lightingPanel === "fixtures"}
               onSelectionChange={(next) => {
-                updateSelection(next);
-                if (next.size) {
-                  setInfoTileIndex(next.values().next().value ?? null);
+                const filtered = selectForActiveTool(next);
+                if (filtered.size) {
+                  setInfoTileIndex(filtered.values().next().value ?? null);
                   setInspectorMode("context");
                   setInspectorOpen(true);
                 }
@@ -3359,6 +3767,9 @@ export default function Home() {
                       {infoFeature && (
                         <div><Sparkles size={13} /><span><strong>{infoFeature.label}</strong><small>{infoFeature.description}{infoTile.featureConfig ? ` · ${BIOME_BY_ID[infoTile.featureConfig.biome].label} · ${infoTile.featureConfig.variation}% variation` : ""}</small></span></div>
                       )}
+                      {infoStructure && (
+                        <div><DoorOpen size={13} /><span><strong>{infoStructure.label}</strong><small>{infoTile.featureConfig ? `${infoTile.featureConfig.rotation ?? 0}° rotation` : "Placed structure"}</small></span></div>
+                      )}
                       {infoTile.feature === "door" && (
                         <div><DoorOpen size={13} /><span><strong>{infoTile.door?.style ?? "Wood"} door</strong><small>{infoTile.door?.state ?? "closed"} · {infoTile.door?.orientation ?? "automatic orientation"}</small></span></div>
                       )}
@@ -3371,7 +3782,7 @@ export default function Home() {
                       {(infoTile.kind === "water" || infoTile.kind === "lava") && (
                         <div><Waves size={13} /><span><strong>{infoTile.kind === "water" ? "Water pool" : "Lava flow"}</strong><small>{infoTile.liquid?.edgeStyle === "tile" ? "Square tile edges" : "Dynamic organic edges"} · {Math.round((infoTile.liquid?.opacity ?? 1) * 100)}% opacity</small></span></div>
                       )}
-                      {!infoFeature && infoTile.feature !== "door" && !infoConnectorType && !infoLight && infoTile.kind !== "water" && infoTile.kind !== "lava" && (
+                      {!infoFeature && !infoStructure && infoTile.feature !== "door" && !infoConnectorType && !infoLight && infoTile.kind !== "water" && infoTile.kind !== "lava" && (
                         <p>No placed objects</p>
                       )}
                     </div>
@@ -3401,7 +3812,7 @@ export default function Home() {
                 <MousePointer2 size={12} />
                 {tool === "pan" && viewMode === "orbit"
                   ? "Left drag rotates"
-                  : tool === "select"
+                  : isSelectionTool(tool)
                     ? "Left drag selects"
                     : "Drag previews · release applies"}
                 <span className="status-divider" />
@@ -3493,7 +3904,7 @@ export default function Home() {
                         ? "LEVEL MANAGER"
                         : tool === "lighting" && lightingPanel === "global"
                           ? "SCENE SETTINGS"
-                          : tool === "select" && selected.size
+                          : isSelectionTool(tool) && selected.size
                           ? "SELECTION"
                           : "TOOL SETTINGS"}
                 </small>
@@ -4099,9 +4510,12 @@ export default function Home() {
               <div className="inspector-content">
                 <div className="level-list">
                   {floors.map((floor, index) => (
-                    <button
+                    <div
                       key={floor.id}
-                      className={safeFloorIndex === index ? "is-active" : ""}
+                      className={"level-list-item" + (safeFloorIndex === index ? " is-active" : "")}
+                    >
+                    <button
+                      className="level-select-button"
                       onClick={() => {
                         setFloorIndex(index);
                         setSelected(new Set());
@@ -4116,6 +4530,20 @@ export default function Home() {
                       </span>
                       {safeFloorIndex === index && <Eye size={14} />}
                     </button>
+                    <button
+                      className="level-delete-button"
+                      disabled={floors.length <= 1}
+                      onClick={() => {
+                        if (window.confirm(`Delete ${floor.name}? This removes the level and its linked connectors.`)) {
+                          deleteLevel(index);
+                        }
+                      }}
+                      aria-label={`Delete ${floor.name}`}
+                      title={floors.length <= 1 ? "A dungeon needs one level" : `Delete ${floor.name}`}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                    </div>
                   ))}
                 </div>
                 <button className="primary-action full" onClick={addLinkedLevel}>
@@ -4176,7 +4604,7 @@ export default function Home() {
 
             {inspectorMode === "context" && (
               <div className="inspector-content">
-                {tool === "select" && selected.size ? (
+                {isSelectionTool(tool) && selected.size ? (
                   <>
                     <div className="selection-summary">
                       <span>
@@ -4435,7 +4863,7 @@ export default function Home() {
                     {selectedTiles.some(
                       (tile) =>
                         Boolean(tile.lightFixture) ||
-                        FEATURES.some((feature) => feature.id === tile.feature),
+                        EDITABLE_FEATURE_IDS.has(tile.feature as FeatureId),
                     ) && (
                       <div className="config-section">
                         <div className="config-section-header">
@@ -4454,6 +4882,7 @@ export default function Home() {
                           </label>
                           <label className="range-control"><span>Hue shift <output>{featureHue}°</output></span><input type="range" min="-180" max="180" value={featureHue} onChange={(event) => setFeatureHue(Number(event.target.value))} /></label>
                           <label className="range-control"><span>Saturation <output>{featureSaturation}%</output></span><input type="range" min="0" max="200" value={featureSaturation} onChange={(event) => setFeatureSaturation(Number(event.target.value))} /></label>
+                          <label className="range-control"><span>Rotation <output>{featureRotation}°</output></span><input type="range" min="0" max="359" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} /></label>
                           <label className="range-control"><span>Variation <output>{featureVariation}%</output></span><input type="range" min="0" max="100" value={featureVariation} onChange={(event) => setFeatureVariation(Number(event.target.value))} /></label>
                           <button className="secondary-action full" onClick={applySelectedFeatureAppearance}>
                             Apply feature appearance
@@ -4598,6 +5027,29 @@ export default function Home() {
                               }
                             />
                           </label>
+                          <label>
+                            <span>Orientation</span>
+                            <select
+                              value={lightOrientation}
+                              onChange={(event) =>
+                                setLightOrientation(event.target.value as NonNullable<Tile["light"]>["orientation"])
+                              }
+                            >
+                              <option value="auto">Auto</option>
+                              <option value="north">North</option>
+                              <option value="east">East</option>
+                              <option value="south">South</option>
+                              <option value="west">West</option>
+                            </select>
+                          </label>
+                          <label className="switch-field">
+                            <span><strong>Flame flicker</strong><small>Animate brightness variation</small></span>
+                            <input type="checkbox" checked={lightFlicker} onChange={(event) => setLightFlicker(event.target.checked)} />
+                          </label>
+                          <label className="switch-field">
+                            <span><strong>Cast shadows</strong><small>Higher fidelity with a GPU cost</small></span>
+                            <input type="checkbox" checked={lightCastsShadows} onChange={(event) => setLightCastsShadows(event.target.checked)} />
+                          </label>
                           <button
                             className="secondary-action full"
                             onClick={applySelectedLightProperties}
@@ -4652,7 +5104,7 @@ export default function Home() {
                       </>
                     )}
                   </>
-                ) : tool === "select" ? (
+                ) : isSelectionTool(tool) ? (
                   <>
                     <div className="empty-inspector">
                       <MousePointer2 size={30} />
@@ -4897,36 +5349,9 @@ export default function Home() {
                         <span>
                           <strong>{tool === "floor-biome" ? "Floor styles" : "Wall styles"}</strong>
                           <small>
-                            {applicableSurfaceStyles.filter((style) => style.atlas === "expansion").length} new materials
+                            {applicableSurfaceStyles.length} materials
                           </small>
                         </span>
-                        <div className="asset-scope-tabs" aria-label="Material collection">
-                          {(["expansion", "all", "core"] as const).map((scope) => (
-                            <button
-                              key={scope}
-                              type="button"
-                              className={surfaceLibraryScope === scope ? "is-active" : ""}
-                              onClick={() => {
-                                setSurfaceLibraryScope(scope);
-                                const currentStyle = tool === "floor-biome" ? paintFloorStyle : paintWallStyle;
-                                const firstStyle = scope === "all"
-                                  ? applicableSurfaceStyles.find((style) => style.id === currentStyle) ?? applicableSurfaceStyles[0]
-                                  : applicableSurfaceStyles.find((style) =>
-                                      scope === "expansion"
-                                        ? style.atlas === "expansion"
-                                        : style.atlas !== "expansion",
-                                    );
-                                if (firstStyle) {
-                                  if (tool === "floor-biome") setPaintFloorStyle(firstStyle.id);
-                                  else setPaintWallStyle(firstStyle.id);
-                                }
-                              }}
-                              aria-pressed={surfaceLibraryScope === scope}
-                            >
-                              {scope === "expansion" ? "New" : scope === "all" ? "All" : "Core"}
-                            </button>
-                          ))}
-                        </div>
                       </div>
                       <div className="surface-style-grid">
                         {visibleSurfaceStyles.map((style) => {
@@ -5211,6 +5636,31 @@ export default function Home() {
                       )}
                     </div>
                   </>
+                ) : tool === "dungeon-entrance" || tool === "dungeon-exit" ? (
+                  <>
+                    <div className="intro-copy">
+                      {tool === "dungeon-entrance"
+                        ? "Place a fortified entrance that clearly marks where adventurers enter the dungeon."
+                        : "Place an illuminated exit that clearly marks the route out of the dungeon."}
+                    </div>
+                    <div className="form-stack">
+                      <label className="range-control">
+                        <span>Rotation <output>{featureRotation}Â°</output></span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="359"
+                          step="1"
+                          value={featureRotation}
+                          onChange={(event) => setFeatureRotation(Number(event.target.value))}
+                        />
+                      </label>
+                      <div className="compact-control-group">
+                        <span><strong>Placement</strong><small>Grid-snapped ghost follows the cursor</small></span>
+                        <span className="control-value">{placementFootprintLabel}</span>
+                      </div>
+                    </div>
+                  </>
                 ) : tool === "door" ? (
                   <>
                     <div className="intro-copy">
@@ -5266,9 +5716,9 @@ export default function Home() {
                       <div className="compact-control-group">
                         <span>
                           <strong>Placement</strong>
-                          <small>Preview on press, apply on release</small>
+                          <small>Grid-snapped ghost follows the cursor</small>
                         </span>
-                        <span className="control-value">Single tile</span>
+                        <span className="control-value">{placementFootprintLabel}</span>
                       </div>
                     </div>
                   </>
@@ -5276,7 +5726,8 @@ export default function Home() {
                   <>
                     <div className="intro-copy">
                       Place a paired entrance or exit at the same coordinates on
-                      two dungeon levels. Preview the target tile, then release.
+                      two dungeon levels. The snapped ghost previews the full
+                      footprint before you click or release.
                     </div>
                     <div className="form-stack">
                       <label>
@@ -5337,10 +5788,7 @@ export default function Home() {
                             }
                             onClick={() => {
                               const first = FEATURE_DEFINITIONS.find(
-                                (feature) =>
-                                  feature.category === category.id &&
-                                  (featureLibraryScope === "all" ||
-                                    feature.collection === featureLibraryScope),
+                                (feature) => feature.category === category.id,
                               );
                               setFeatureCategory(category.id);
                               if (first) {
@@ -5362,33 +5810,9 @@ export default function Home() {
                       <span>
                         <strong>{FEATURE_CATEGORIES.find((category) => category.id === featureCategory)?.label} assets</strong>
                         <small>
-                          {categoryFeatureDefinitions.filter((feature) => feature.collection === "expansion").length} new models
+                          {categoryFeatureDefinitions.length} models
                         </small>
                       </span>
-                      <div className="asset-scope-tabs" aria-label="Feature collection">
-                        {(["expansion", "all", "core"] as const).map((scope) => (
-                          <button
-                            key={scope}
-                            type="button"
-                            className={featureLibraryScope === scope ? "is-active" : ""}
-                            onClick={() => {
-                              setFeatureLibraryScope(scope);
-                              const first = categoryFeatureDefinitions.find((feature) =>
-                                scope === "all" ? true : feature.collection === scope,
-                              );
-                              if (first) {
-                                setFeatureSelectionKey(first.key);
-                                if (first.kind === "light") {
-                                  applyLightPresetValues(first.id as LightFeature);
-                                }
-                              }
-                            }}
-                            aria-pressed={featureLibraryScope === scope}
-                          >
-                            {scope === "expansion" ? "New" : scope === "all" ? "All" : "Core"}
-                          </button>
-                        ))}
-                      </div>
                     </div>
                     <div className="config-section">
                       <div className="config-section-header">
@@ -5459,6 +5883,10 @@ export default function Home() {
                           <input type="range" min="0" max="200" value={featureSaturation} onChange={(event) => setFeatureSaturation(Number(event.target.value))} />
                         </label>
                         <label className="range-control">
+                          <span>Rotation <output>{featureRotation}°</output></span>
+                          <input type="range" min="0" max="359" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} />
+                        </label>
+                        <label className="range-control">
                           <span>Model variation <output>{featureVariation}%</output></span>
                           <input type="range" min="0" max="100" value={featureVariation} onChange={(event) => setFeatureVariation(Number(event.target.value))} />
                           <small className="field-help">Controls stable changes to scale, proportions, rotation, wear, and component placement.</small>
@@ -5484,8 +5912,8 @@ export default function Home() {
                       </div>
                     )}
                     <div className="compact-control-group">
-                      <span><strong>Placement</strong><small>New stable variant on every release</small></span>
-                      <span className="control-value">Single tile</span>
+                      <span><strong>Placement</strong><small>Grid-snapped ghost shows the full footprint</small></span>
+                      <span className="control-value">{placementFootprintLabel}</span>
                     </div>
                   </>
                 ) : tool === "lighting" ? (
@@ -5494,7 +5922,8 @@ export default function Home() {
                       <>
                         <div className="intro-copy">
                           Place an independent light without replacing doors,
-                          props, or other room features. Release to apply.
+                          props, or other room features. Follow the snapped ghost,
+                          then click or release to apply.
                         </div>
                     <div
                       className="lighting-preset-grid"

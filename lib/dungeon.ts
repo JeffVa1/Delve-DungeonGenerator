@@ -36,6 +36,8 @@ export type SurfaceStyleId =
   | ExpansionSurfaceStyleId;
 
 export type FeatureId =
+  | "dungeon-entrance"
+  | "dungeon-exit"
   | "altar"
   | "crystal"
   | "brazier"
@@ -121,10 +123,17 @@ export interface TileDoorConfig {
   orientation: "auto" | "north-south" | "east-west";
 }
 
+export interface PlacementFootprint {
+  width: number;
+  height: number;
+}
+
 export interface TileFeatureConfig {
   biome: BiomeId;
+  footprint?: PlacementFootprint;
   hue: number;
   saturation: number;
+  rotation?: number;
   variation: number;
   variant: number;
 }
@@ -815,6 +824,40 @@ function applyStyleEffects(
     }
   }
 
+}
+
+export function deleteDungeonLevel(
+  floors: readonly DungeonFloor[],
+  levelIndex: number,
+): DungeonFloor[] {
+  if (floors.length <= 1 || levelIndex < 0 || levelIndex >= floors.length) {
+    return [...floors];
+  }
+  const removedId = floors[levelIndex].id;
+  return floors
+    .filter((_, index) => index !== levelIndex)
+    .map((floor, index) => {
+      const orphaned = floor.connectors.filter(
+        (connector) => connector.targetFloorId === removedId,
+      );
+      const orphanedIndices = orphaned.map((connector) =>
+        tileIndex(connector.x, connector.y, floor.width),
+      );
+      const cleaned = orphanedIndices.length
+        ? paintTiles(floor, orphanedIndices, {
+            feature: undefined,
+            featureConfig: undefined,
+            door: undefined,
+          })
+        : floor;
+      return {
+        ...cleaned,
+        index,
+        connectors: cleaned.connectors.filter(
+          (connector) => connector.targetFloorId !== removedId,
+        ),
+      };
+    });
 }
 
 function carveRoom(

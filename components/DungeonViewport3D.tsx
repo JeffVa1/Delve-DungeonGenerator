@@ -9,6 +9,8 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 
 import type {
   BiomeId,
@@ -21,11 +23,24 @@ import type {
 import { SURFACE_STYLES } from "@/lib/editor-catalog";
 import { EXPANSION_MODEL_ASSETS } from "@/lib/asset-expansion";
 import type { ExpansionProceduralModelId } from "@/lib/asset-expansion";
+import {
+  getExternalModelDefinition,
+  getModelFootprint,
+  occupiedPlacementIndices,
+  placementCells,
+  placementCenter,
+  type ExternalModelDefinition,
+  type RenderableFeatureId,
+} from "@/lib/model-assets";
 
 export type DungeonViewMode = "top" | "iso" | "orbit";
 export type WallVisibility = "auto" | "full" | "hidden";
 export type ViewportTool =
   | "select"
+  | "select-layout"
+  | "select-terrain"
+  | "select-structure"
+  | "select-feature"
   | "floor"
   | "room"
   | "floor-biome"
@@ -35,6 +50,8 @@ export type ViewportTool =
   | "elevation"
   | "connector"
   | "door"
+  | "dungeon-entrance"
+  | "dungeon-exit"
   | "feature"
   | "lighting"
   | "pan"
@@ -107,6 +124,11 @@ export interface DungeonViewport3DProps {
     height: number;
     shape: "rect" | "round" | "cross";
   };
+  placementPreview?: {
+    feature: RenderableFeatureId;
+    kind: "feature" | "light";
+    appearance: TileFeatureConfig;
+  };
   selectionMode?: "rectangle" | "room" | "connected";
   globalLighting?: GlobalLightingOptions;
   maxDynamicLights?: number;
@@ -155,6 +177,8 @@ interface FeatureModelQualitySpec {
  * generic primitive.
  */
 const CORE_FEATURE_MODEL_QUALITY = {
+  "dungeon-entrance": { readableAs: "fortified descending dungeon entrance", requiredParts: ["entrance-pillar", "entrance-lintel", "entrance-step"] },
+  "dungeon-exit": { readableAs: "illuminated ascending dungeon exit", requiredParts: ["exit-pillar", "exit-lintel", "exit-beacon"] },
   "stairs-up": { readableAs: "ascending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   "stairs-down": { readableAs: "descending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   ladder: { readableAs: "hooked rung ladder", requiredParts: ["ladder-rail", "ladder-rung", "ladder-hook"] },
@@ -418,6 +442,155 @@ interface FeatureGlow {
   height?: number;
 }
 
+const GLTF_MODEL_LOADER = new GLTFLoader();
+const OBJ_MODEL_LOADER = new OBJLoader();
+const EXTERNAL_MODEL_CACHE = new Map<string, Promise<THREE.Object3D>>();
+
+function loadExternalModelSource(definition: ExternalModelDefinition) {
+  let pending = EXTERNAL_MODEL_CACHE.get(definition.asset);
+  if (!pending) {
+    pending =
+      definition.format === "gltf"
+        ? GLTF_MODEL_LOADER.loadAsync(definition.asset).then((asset) => asset.scene)
+        : OBJ_MODEL_LOADER.loadAsync(definition.asset);
+    EXTERNAL_MODEL_CACHE.set(definition.asset, pending);
+  }
+  return pending;
+}
+
+function externalFallbackColor(feature: RenderableFeatureId) {
+  if (/blood|corpse|gore|organ|severed|carcass|remains/.test(feature)) {
+    return new THREE.Color(0x8d1730);
+  }
+  if (/bone|skeleton|skull/.test(feature)) return new THREE.Color(0xd3c79e);
+  if (/crystal|geode/.test(feature)) return new THREE.Color(0x67e3e5);
+  if (/altar|shrine|monolith|oath/.test(feature)) return new THREE.Color(0x777b86);
+  return new THREE.Color(0xc7c2b7);
+}
+
+function cloneExternalModel(
+  source: THREE.Object3D,
+  definition: ExternalModelDefinition,
+  feature: RenderableFeatureId,
+  appearance: TileFeatureConfig | undefined,
+  fallbackBiome: BiomeId,
+  ghost: { enabled: boolean; valid: boolean },
+) {
+  const clone = source.clone(true);
+  const biomeTint = new THREE.Color(
+    BIOME_TINT[appearance?.biome ?? fallbackBiome],
+  );
+  const fallbackColor = externalFallbackColor(feature);
+  clone.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.geometry = object.geometry.clone();
+    object.castShadow = !ghost.enabled;
+    object.receiveShadow = !ghost.enabled;
+    const sourceMaterials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+    const materials = sourceMaterials.map((sourceMaterial) => {
+      const material = sourceMaterial.clone();
+      material.userData.preserveExternalTextures = true;
+      const colorMaterial = material as THREE.Material & {
+        color?: THREE.Color;
+        emissive?: THREE.Color;
+        opacity?: number;
+        transparent?: boolean;
+        depthWrite?: boolean;
+      };
+      if (colorMaterial.color) {
+        if (!(sourceMaterial as THREE.MeshStandardMaterial).map) {
+          colorMaterial.color.copy(fallbackColor);
+        }
+        colorMaterial.color.lerp(biomeTint, 0.18);
+        colorMaterial.color.offsetHSL(
+          (appearance?.hue ?? 0) / 360,
+          ((appearance?.saturation ?? 100) / 100 - 1) * 0.24,
+          0,
+        );
+      }
+      if (ghost.enabled) {
+        colorMaterial.transparent = true;
+        colorMaterial.opacity = ghost.valid ? 0.46 : 0.34;
+        colorMaterial.depthWrite = false;
+        if (colorMaterial.color) {
+          colorMaterial.color.lerp(
+            new THREE.Color(ghost.valid ? 0x68fff0 : 0xff4f65),
+            0.62,
+          );
+        }
+        if (colorMaterial.emissive) {
+          colorMaterial.emissive.set(ghost.valid ? 0x1f6c68 : 0x771323);
+        }
+      }
+      return material;
+    });
+    object.material = Array.isArray(object.material) ? materials : materials[0];
+    object.renderOrder = ghost.enabled ? 24 : object.renderOrder;
+  });
+
+  clone.rotation.y = definition.yaw ?? 0;
+  clone.updateMatrixWorld(true);
+  let bounds = new THREE.Box3().setFromObject(clone);
+  const size = bounds.getSize(new THREE.Vector3());
+  const targetWidth = Math.max(0.1, definition.footprint.width * 0.86);
+  const targetDepth = Math.max(0.1, definition.footprint.height * 0.86);
+  const scale = Math.min(
+    targetWidth / Math.max(0.001, size.x),
+    targetDepth / Math.max(0.001, size.z),
+    definition.maxHeight / Math.max(0.001, size.y),
+  );
+  clone.scale.multiplyScalar(scale);
+  clone.updateMatrixWorld(true);
+  bounds = new THREE.Box3().setFromObject(clone);
+  const center = bounds.getCenter(new THREE.Vector3());
+  clone.position.x -= center.x;
+  clone.position.z -= center.z;
+  clone.position.y -= bounds.min.y;
+  return clone;
+}
+
+function createRenderableFeatureModel(
+  feature: RenderableFeatureId,
+  context: FeatureBuildContext,
+  index: number,
+  appearance?: TileFeatureConfig,
+  fallbackBiome: BiomeId = "stone",
+  ghost = { enabled: false, valid: true },
+) {
+  const group = createFeatureModel(
+    feature,
+    context,
+    index,
+    appearance,
+    fallbackBiome,
+  );
+  group.userData.assetActive = true;
+  const definition = getExternalModelDefinition(feature);
+  void loadExternalModelSource(definition)
+    .then((source) => {
+      if (!group.userData.assetActive) return;
+      const external = cloneExternalModel(
+        source,
+        definition,
+        feature,
+        appearance,
+        fallbackBiome,
+        ghost,
+      );
+      for (const child of group.children) child.visible = false;
+      external.name = `${feature} CC0 model`;
+      group.add(external);
+      group.userData.externalAsset = definition.asset;
+      group.userData.externalPack = definition.pack;
+    })
+    .catch((error: unknown) => {
+      console.warn(`Unable to load CC0 model for ${feature}`, error);
+    });
+  return group;
+}
+
 export function DungeonViewport3D(props: DungeonViewport3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<SceneState | null>(null);
@@ -452,7 +625,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     if (index === null || !floor.tiles[index]) {
       state.hoverRoot.visible = false;
       propsRef.current.onHoverChange(null);
-      syncRoomPreviewRoot(state, floor, null, propsRef.current);
+      syncPlacementPreviewRoot(state, floor, null, propsRef.current);
       return;
     }
     const x = index % floor.width;
@@ -465,7 +638,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       tileWorldZ(y, floor.height),
     );
     propsRef.current.onHoverChange({ index, x, y, tile: floor.tiles[index] });
-    syncRoomPreviewRoot(state, floor, index, propsRef.current);
+    syncPlacementPreviewRoot(state, floor, index, propsRef.current);
   }, []);
 
   const hitFromClient = useCallback((clientX: number, clientY: number) => {
@@ -563,7 +736,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
         propsRef.current.maxDynamicLights,
       );
       syncSelectionRoot(state, propsRef.current.floor, propsRef.current.selected);
-      syncRoomPreviewRoot(
+      syncPlacementPreviewRoot(
         state,
         propsRef.current.floor,
         state.hoveredIndex,
@@ -742,13 +915,13 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   useEffect(() => {
     const state = stateRef.current;
     if (!state) return;
-    syncRoomPreviewRoot(
+    syncPlacementPreviewRoot(
       state,
       props.floor,
       state.hoveredIndex,
       propsRef.current,
     );
-  }, [props.floor, props.roomPreview, props.tool]);
+  }, [props.floor, props.placementPreview, props.roomPreview, props.tool]);
 
   useEffect(() => {
     const state = stateRef.current;
@@ -827,7 +1000,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     const baseSelection = event.shiftKey
       ? new Set(props.selected)
       : new Set<number>();
-    if (props.tool === "select") {
+    if (isSelectionTool(props.tool)) {
       const selectionMode = props.selectionMode ?? "rectangle";
       if (selectionMode !== "rectangle") {
         publishSelection(
@@ -920,6 +1093,13 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
           brushSizeForTool(props.tool, props.brushRadius),
           drag.painted,
         );
+      } else {
+        // Placement tools commit at the same snapped tile shown by the ghost.
+        // Keeping only the latest hit also lets users press, drag to compare
+        // positions, and release where the object should actually be placed.
+        drag.painted.clear();
+        drag.painted.add(hit.index);
+        drag.startHit = hit;
       }
       drag.lastHit = hit;
       return;
@@ -1042,7 +1222,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
         x: index % props.floor.width,
         y: Math.floor(index / props.floor.width),
       };
-      if (props.tool === "select") {
+      if (isSelectionTool(props.tool)) {
         const base = event.shiftKey ? new Set(props.selected) : new Set<number>();
         publishSelection(
           selectByMode(
@@ -1504,21 +1684,25 @@ function buildDungeonWorld(
 
   floor.tiles.forEach((tile, index) => {
     if (tile.kind === "void" || !tile.feature) return;
-    const feature = createFeatureModel(
+    const feature = createRenderableFeatureModel(
       tile.feature,
       featureContext,
       index,
       tile.featureConfig,
       tile.biome,
     );
-    const x = index % floor.width;
-    const y = Math.floor(index / floor.width);
+    const footprint =
+      tile.featureConfig?.footprint ??
+      getModelFootprint(tile.feature, tile.featureConfig?.rotation ?? 0);
+    const center = placementCenter(index, floor.width, footprint);
     feature.position.set(
-      tileWorldX(x, floor.width),
+      tileWorldX(center.x, floor.width),
       tile.elevation * ELEVATION_STEP + 0.01,
-      tileWorldZ(y, floor.height),
+      tileWorldZ(center.y, floor.height),
     );
-    feature.rotation.y = ((index * 13) % 4) * (Math.PI / 2);
+    feature.rotation.y = THREE.MathUtils.degToRad(
+      tile.featureConfig?.rotation ?? ((index * 13) % 4) * 90,
+    );
     if (tile.feature === "door" && tile.door) {
       applyDoorAppearance(feature, tile.door, index);
     }
@@ -1542,24 +1726,39 @@ function buildDungeonWorld(
   floor.tiles.forEach((tile, index) => {
     const renderTile = tile as RenderTile;
     if (tile.kind === "void" || !renderTile.lightFixture) return;
-    const fixture = createFeatureModel(
+    const fixture = createRenderableFeatureModel(
       renderTile.lightFixture,
       featureContext,
       index + 10_000,
       tile.lightFeatureConfig,
       tile.biome,
     );
-    const x = index % floor.width;
-    const y = Math.floor(index / floor.width);
+    const footprint =
+      tile.lightFeatureConfig?.footprint ??
+      getModelFootprint(
+        renderTile.lightFixture,
+        tile.lightFeatureConfig?.rotation ?? 0,
+      );
+    const center = placementCenter(index, floor.width, footprint);
     fixture.position.set(
-      tileWorldX(x, floor.width),
+      tileWorldX(center.x, floor.width),
       tile.elevation * ELEVATION_STEP + 0.01,
-      tileWorldZ(y, floor.height),
+      tileWorldZ(center.y, floor.height),
     );
-    fixture.rotation.y = orientationAngle(
-      renderTile.light?.orientation,
-      ((index * 13) % 4) * (Math.PI / 2),
-    );
+    const automaticWallMount =
+      renderTile.lightFixture === "wall-sconce" &&
+      (!renderTile.light?.orientation || renderTile.light.orientation === "auto")
+        ? wallSconceMountAngle(floor, index)
+        : undefined;
+    fixture.rotation.y =
+      orientationAngle(
+        renderTile.light?.orientation,
+        automaticWallMount ?? ((index * 13) % 4) * (Math.PI / 2),
+      ) + THREE.MathUtils.degToRad(tile.lightFeatureConfig?.rotation ?? 0);
+    if (automaticWallMount !== undefined) {
+      fixture.position.x += Math.sin(automaticWallMount) * 0.09;
+      fixture.position.z += Math.cos(automaticWallMount) * 0.09;
+    }
     tintFeatureGlow(fixture, renderTile.light?.color);
     root.add(fixture);
     const glow = (fixture.userData.glow as FeatureGlow | undefined) ?? {
@@ -2132,6 +2331,35 @@ function createElevationWallMaterial(
     styles,
     tile.floorStyle,
   );
+}
+
+export function wallSconceMountAngle(
+  floor: DungeonFloor,
+  index: number,
+): number | undefined {
+  const tile = floor.tiles[index];
+  if (!tile || tile.kind === "void") return undefined;
+  const x = index % floor.width;
+  const y = Math.floor(index / floor.width);
+  const directions = [
+    { x, y: y - 1, angle: Math.PI },
+    { x: x + 1, y, angle: Math.PI / 2 },
+    { x, y: y + 1, angle: 0 },
+    { x: x - 1, y, angle: -Math.PI / 2 },
+  ];
+  const wall = directions.find((direction) => {
+    if (
+      direction.x < 0 ||
+      direction.y < 0 ||
+      direction.x >= floor.width ||
+      direction.y >= floor.height
+    ) {
+      return true;
+    }
+    const neighbor = floor.tiles[direction.y * floor.width + direction.x];
+    return neighbor.kind === "void" || neighbor.elevation !== tile.elevation;
+  });
+  return wall?.angle;
 }
 
 function createLiquidSideTexture(kind: "water" | "lava", color: THREE.Color) {
@@ -3159,7 +3387,29 @@ function createFeatureModel(
     }
   };
 
-  if (feature === "stairs-up" || feature === "stairs-down") {
+  if (feature === "dungeon-entrance") {
+    for (const x of [-0.34, 0.34]) {
+      box("entrance-pillar", [0.18, 0.9, 0.2], m.darkStone, [x, 0.45, 0.2]);
+      box("entrance-foot", [0.25, 0.12, 0.28], m.stone, [x, 0.06, 0.2]);
+    }
+    box("entrance-lintel", [0.86, 0.2, 0.24], m.stone, [0, 0.94, 0.2]);
+    for (let step = 0; step < 4; step += 1) {
+      box("entrance-step", [0.58, 0.06, 0.18], step % 2 ? m.stone : m.darkStone, [0, 0.03 + step * 0.035, -0.3 + step * 0.17]);
+    }
+    box("entrance-threshold", [0.72, 0.08, 0.16], m.bronze, [0, 0.08, 0.35]);
+  } else if (feature === "dungeon-exit") {
+    for (const x of [-0.34, 0.34]) {
+      box("exit-pillar", [0.17, 0.86, 0.2], m.stone, [x, 0.43, 0.18]);
+      mesh("exit-finial", () => new THREE.ConeGeometry(0.11, 0.28, 8), m.gold, [x, 1, 0.18]);
+    }
+    box("exit-lintel", [0.84, 0.18, 0.24], m.darkStone, [0, 0.9, 0.18]);
+    for (let step = 0; step < 4; step += 1) {
+      box("exit-step", [0.58, 0.06 + step * 0.025, 0.18], m.stone, [0, 0.03 + step * 0.025, 0.3 - step * 0.17]);
+    }
+    const beacon = mesh("exit-beacon", () => new THREE.OctahedronGeometry(0.12), m.cyanGlow, [0, 1.02, 0.18]);
+    context.animations.push({ object: beacon, kind: "crystal", phase: index, baseY: 1.02 });
+    group.userData.glow = { color: 0x64eef4, intensity: 1.8, distance: 4.2, height: 1.02 };
+  } else if (feature === "stairs-up" || feature === "stairs-down") {
     for (let step = 0; step < 5; step += 1) {
       const visualStep = feature === "stairs-up" ? step : 4 - step;
       box(
@@ -4207,7 +4457,7 @@ function createTileOverlayRoot(
   return root;
 }
 
-function syncRoomPreviewRoot(
+function syncPlacementPreviewRoot(
   state: SceneState,
   floor: DungeonFloor,
   hoveredIndex: number | null,
@@ -4218,7 +4468,114 @@ function syncRoomPreviewRoot(
     disposeObjectTree(state.previewRoot);
     state.previewRoot = null;
   }
-  if (props.tool !== "room" || !props.roomPreview || hoveredIndex === null) return;
+  if (hoveredIndex === null) return;
+  if (props.tool !== "room" || !props.roomPreview) {
+    const preview = props.placementPreview;
+    if (!preview) return;
+    const footprint =
+      preview.appearance.footprint ??
+      getModelFootprint(preview.feature, preview.appearance.rotation ?? 0);
+    const cells = placementCells(
+      hoveredIndex,
+      floor.width,
+      floor.height,
+      footprint,
+    );
+    const occupied = occupiedPlacementIndices(floor, preview.kind);
+    const valid = cells.every(
+      (cell) =>
+        cell.index !== null &&
+        floor.tiles[cell.index]?.kind !== "void" &&
+        !occupied.has(cell.index),
+    );
+    const root = new THREE.Group();
+    root.name = `${preview.feature} placement preview`;
+    root.userData.assetActive = true;
+    const overlayMaterial = new THREE.MeshBasicMaterial({
+      color: valid ? 0x55eadc : 0xff5168,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    const overlay = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.92, 0.048, 0.92),
+      overlayMaterial,
+      cells.length,
+    );
+    const matrix = new THREE.Matrix4();
+    cells.forEach((cell, instanceIndex) => {
+      const tile = cell.index === null ? undefined : floor.tiles[cell.index];
+      matrix.makeTranslation(
+        tileWorldX(cell.x, floor.width),
+        tile
+          ? tileSurfaceY(tile, state.groundHeight) + 0.09
+          : state.groundHeight + 0.09,
+        tileWorldZ(cell.y, floor.height),
+      );
+      overlay.setMatrixAt(instanceIndex, matrix);
+    });
+    overlay.instanceMatrix.needsUpdate = true;
+    overlay.renderOrder = 22;
+    root.add(overlay);
+
+    const materials = createFeatureMaterials();
+    const featureContext: FeatureBuildContext = {
+      materials,
+      geometries: new Map(),
+      animations: [],
+      lightCount: 0,
+    };
+    const ghost = createRenderableFeatureModel(
+      preview.feature,
+      featureContext,
+      hoveredIndex + 50_000,
+      preview.appearance,
+      floor.tiles[hoveredIndex]?.biome ?? "stone",
+      { enabled: true, valid },
+    );
+    const center = placementCenter(hoveredIndex, floor.width, footprint);
+    ghost.position.set(
+      tileWorldX(center.x, floor.width),
+      (floor.tiles[hoveredIndex]?.elevation ?? 0) * ELEVATION_STEP + 0.035,
+      tileWorldZ(center.y, floor.height),
+    );
+    ghost.rotation.y = THREE.MathUtils.degToRad(
+      preview.appearance.rotation ?? 0,
+    );
+    ghost.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const source = Array.isArray(object.material)
+        ? object.material
+        : [object.material];
+      const ghostMaterials = source.map((material) => {
+        const copy = material.clone();
+        const styled = copy as THREE.Material & {
+          color?: THREE.Color;
+          emissive?: THREE.Color;
+          opacity?: number;
+          transparent?: boolean;
+          depthWrite?: boolean;
+        };
+        styled.transparent = true;
+        styled.opacity = valid ? 0.42 : 0.3;
+        styled.depthWrite = false;
+        styled.color?.lerp(new THREE.Color(valid ? 0x65fff0 : 0xff4f67), 0.7);
+        styled.emissive?.set(valid ? 0x184f4c : 0x6c1220);
+        return copy;
+      });
+      object.material = Array.isArray(object.material)
+        ? ghostMaterials
+        : ghostMaterials[0];
+      object.renderOrder = 24;
+    });
+    root.userData.ownedMaterials = Object.values(materials);
+    root.userData.ownedGeometries = [...featureContext.geometries.values()];
+    root.add(ghost);
+    state.scene.add(root);
+    state.previewRoot = root;
+    return;
+  }
+
   const preview = props.roomPreview;
   const centerX = hoveredIndex % floor.width;
   const centerY = Math.floor(hoveredIndex / floor.width);
@@ -4446,13 +4803,17 @@ function brushIndices(floor: DungeonFloor, center: TileHit, brushRadius: number)
 }
 
 function brushSizeForTool(tool: ViewportTool, brushRadius: number) {
-  return ["room", "connector", "door", "feature", "lighting"].includes(tool)
+  return ["room", "connector", "door", "dungeon-entrance", "dungeon-exit", "feature", "lighting"].includes(tool)
     ? 1
     : brushRadius;
 }
 
 function supportsPaintStroke(tool: ViewportTool) {
-  return !["room", "connector", "door", "feature", "lighting"].includes(tool);
+  return !["room", "connector", "door", "dungeon-entrance", "dungeon-exit", "feature", "lighting"].includes(tool);
+}
+
+function isSelectionTool(tool: ViewportTool) {
+  return tool === "select" || tool.startsWith("select-");
 }
 
 function tileLine(from: TileHit, to: TileHit) {
@@ -4559,6 +4920,7 @@ function disposeObjectTree(root: THREE.Object3D) {
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
   root.traverse((object) => {
+    object.userData.assetActive = false;
     if (object instanceof THREE.PointLight) {
       object.shadow.map?.dispose();
     }
@@ -4580,8 +4942,10 @@ function disposeObjectTree(root: THREE.Object3D) {
     geometries.add(geometry);
   }
   for (const material of materials) {
-    for (const value of Object.values(material)) {
-      if (value instanceof THREE.Texture) textures.add(value);
+    if (!material.userData.preserveExternalTextures) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
     }
     material.dispose();
   }
