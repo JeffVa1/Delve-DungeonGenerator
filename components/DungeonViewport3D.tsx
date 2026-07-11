@@ -118,7 +118,10 @@ const WALL_ATLAS_URL = "/assets/delve-wall-material-variants.png";
 const FLOOR_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-floor-expansion-atlas.webp";
 const WALL_EXPANSION_ATLAS_URL = "/assets/surfaces/delve-wall-expansion-atlas.webp";
 const ELEVATION_STEP = 0.38;
+const TILE_SIZE = 1;
 const TILE_DEPTH = 0.16;
+const WALL_THICKNESS = 0.13;
+const WALL_SEGMENT_LENGTH = TILE_SIZE + WALL_THICKNESS;
 const WALL_HEIGHT = 1.18;
 const CAMERA_DISTANCE = 68;
 const MAX_FEATURE_LIGHTS = 24;
@@ -1207,7 +1210,7 @@ function buildDungeonWorld(
   state.grid = grid;
 
   const styleSet = new Set(styles);
-  const floorGeometry = new THREE.BoxGeometry(0.94, TILE_DEPTH, 0.94);
+  const floorGeometry = new THREE.BoxGeometry(TILE_SIZE, TILE_DEPTH, TILE_SIZE);
   const liquidGeometry = new THREE.BoxGeometry(0.94, 0.08, 0.94);
   const organicLiquidGeometry = createOrganicLiquidGeometry();
   const organicJunctionGeometry = new THREE.CylinderGeometry(
@@ -1292,13 +1295,15 @@ function buildDungeonWorld(
       const y = Math.floor(index / floor.width);
       const top = tile.elevation * ELEVATION_STEP;
       const depth = tile.kind === "water" || tile.kind === "lava" ? 0.08 : TILE_DEPTH;
-      const broken = !tile.connected;
+      const isLiquid = tile.kind === "water" || tile.kind === "lava";
       const organic =
-        (tile.kind === "water" || tile.kind === "lava") &&
+        isLiquid &&
         (tile as RenderTile).liquid?.edgeStyle === "organic";
+      const disconnectedLiquid = isLiquid && !tile.connected;
       const joins = (candidate: number) => {
         const neighbor = floor.tiles[candidate];
         return (
+          isLiquid &&
           tile.connected &&
           neighbor?.connected &&
           neighbor.elevation === tile.elevation &&
@@ -1321,35 +1326,39 @@ function buildDungeonWorld(
       const clusterScaleZ = (northExtent + southExtent) / 0.94;
       const clusterOffsetX = (eastExtent - westExtent) / 2;
       const clusterOffsetZ = (southExtent - northExtent) / 2;
+      const scaleX = !isLiquid
+        ? 1
+        : organic
+          ? 0.92 + ((index * 7) % 5) * 0.035
+          : disconnectedLiquid
+            ? 0.9
+            : clusterScaleX;
+      const scaleZ = !isLiquid
+        ? 1
+        : organic
+          ? 0.94 + ((index * 11) % 5) * 0.03
+          : disconnectedLiquid
+            ? 0.9
+            : clusterScaleZ;
+      const offsetX = isLiquid && !organic && !disconnectedLiquid ? clusterOffsetX : 0;
+      const offsetZ = isLiquid && !organic && !disconnectedLiquid ? clusterOffsetZ : 0;
       quaternion.setFromEuler(
         new THREE.Euler(
-          broken ? ((index % 3) - 1) * 0.018 : 0,
+          disconnectedLiquid ? ((index % 3) - 1) * 0.018 : 0,
           organic
             ? ((index * 37) % 20) * (Math.PI / 10)
-            : broken
+            : disconnectedLiquid
               ? (index % 4) * 0.08
               : 0,
-          broken ? (((index * 7) % 3) - 1) * 0.018 : 0,
+          disconnectedLiquid ? (((index * 7) % 3) - 1) * 0.018 : 0,
         ),
       );
-      scale.set(
-        organic
-          ? 0.92 + ((index * 7) % 5) * 0.035
-          : broken
-            ? 0.9
-            : clusterScaleX,
-        1,
-        organic
-          ? 0.94 + ((index * 11) % 5) * 0.03
-          : broken
-            ? 0.9
-            : clusterScaleZ,
-      );
+      scale.set(scaleX, 1, scaleZ);
       matrix.compose(
         new THREE.Vector3(
-          tileWorldX(x, floor.width) + (organic || broken ? 0 : clusterOffsetX),
+          tileWorldX(x, floor.width) + offsetX,
           top - depth / 2 + (tile.kind === "water" ? 0.025 : tile.kind === "lava" ? 0.035 : 0),
-          tileWorldZ(y, floor.height) + (organic || broken ? 0 : clusterOffsetZ),
+          tileWorldZ(y, floor.height) + offsetZ,
         ),
         quaternion,
         scale,
@@ -1567,8 +1576,16 @@ function buildWalls(
   styles: ReadonlySet<string>,
   ownedMaterials: THREE.Material[],
 ) {
-  const wallXGeometry = new THREE.BoxGeometry(0.13, 1, 0.98);
-  const wallZGeometry = new THREE.BoxGeometry(0.98, 1, 0.13);
+  const wallXGeometry = new THREE.BoxGeometry(
+    WALL_THICKNESS,
+    1,
+    WALL_SEGMENT_LENGTH,
+  );
+  const wallZGeometry = new THREE.BoxGeometry(
+    WALL_SEGMENT_LENGTH,
+    1,
+    WALL_THICKNESS,
+  );
   const exteriorMaterials = new Map<string, THREE.MeshStandardMaterial>();
   const stepMaterials = new Map<string, THREE.Material>();
   const exteriorMaterialFor = (tile: Tile) => {
@@ -1628,16 +1645,6 @@ function buildWalls(
     );
     mesh.position.set(x, bottom + height / 2, z);
     mesh.scale.y = height;
-    const geometryVariation = Math.abs(Math.round((x * 19 + z * 23) * 100)) % 5;
-    const lengthScale = 1 + geometryVariation * 0.008;
-    const thicknessScale = 0.96 + geometryVariation * 0.018;
-    if (axis === "x") {
-      mesh.scale.x = thicknessScale;
-      mesh.scale.z = lengthScale;
-    } else {
-      mesh.scale.x = lengthScale;
-      mesh.scale.z = thicknessScale;
-    }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     root.add(mesh);

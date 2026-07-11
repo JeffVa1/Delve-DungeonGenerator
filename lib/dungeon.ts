@@ -575,13 +575,6 @@ function applyStyleEffects(
     }
   }
 
-  if (styles.includes("Dilapidated") && !styles.includes("New")) {
-    const candidates = editable.filter((index) => tiles[index].kind === "floor");
-    shuffle(candidates, random);
-    for (const index of candidates.slice(0, Math.round(candidates.length * 0.07))) {
-      tiles[index] = { ...tiles[index], connected: false };
-    }
-  }
 }
 
 function carveRoom(

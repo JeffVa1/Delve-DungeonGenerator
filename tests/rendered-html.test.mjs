@@ -88,6 +88,21 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /function createOrganicLiquidJunctionMesh/);
   assert.match(viewport, /function createElevationWallMaterial/);
   assert.match(viewport, /function createLiquidSideTexture/);
+  assert.match(viewport, /const TILE_SIZE = 1/);
+  assert.match(viewport, /const WALL_SEGMENT_LENGTH = TILE_SIZE \+ WALL_THICKNESS/);
+  assert.match(
+    viewport,
+    /new THREE\.BoxGeometry\(TILE_SIZE, TILE_DEPTH, TILE_SIZE\)/,
+  );
+  assert.match(
+    viewport,
+    /new THREE\.BoxGeometry\(\s*WALL_THICKNESS,\s*1,\s*WALL_SEGMENT_LENGTH/,
+  );
+  assert.match(
+    viewport,
+    /new THREE\.BoxGeometry\(\s*WALL_SEGMENT_LENGTH,\s*1,\s*WALL_THICKNESS/,
+  );
+  assert.doesNotMatch(viewport, /const geometryVariation =/);
   assert.match(viewport, /state\.floorAtlas/);
   assert.match(viewport, /tile\.floorStyle/);
   assert.match(viewport, /FEATURE_MODEL_STANDARD/);
@@ -118,6 +133,28 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /wall\.kind === "elevation"/);
   assert.match(viewport, /lightFixture/);
   assert.match(viewport, /edgeStyle === "organic"/);
+  assert.match(
+    viewport,
+    /const disconnectedLiquid = isLiquid && !tile\.connected/,
+  );
+  assert.match(
+    viewport,
+    /disconnectedLiquid \? \(\(index % 3\) - 1\) \* 0\.018 : 0/,
+  );
+  assert.match(viewport, /const scaleX = !isLiquid\s*\? 1/);
+  assert.match(viewport, /const scaleZ = !isLiquid\s*\? 1/);
+  assert.match(
+    viewport,
+    /const offsetX = isLiquid && !organic && !disconnectedLiquid \? clusterOffsetX : 0/,
+  );
+  assert.match(
+    viewport,
+    /const offsetZ = isLiquid && !organic && !disconnectedLiquid \? clusterOffsetZ : 0/,
+  );
+  assert.doesNotMatch(
+    viewport,
+    /broken \? \(\(index % 3\) - 1\) \* 0\.018 : 0/,
+  );
   assert.match(viewport, /delve-floor-material-variants\.png/);
   assert.match(viewport, /delve-wall-material-variants\.png/);
   assert.match(viewport, /function applyFeatureVariation/);
@@ -126,6 +163,25 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /Top-down SVG/);
   assert.match(page, /3D level OBJ/);
   assert.match(page, /"selection", "room", "level", "dungeon"/);
+  assert.match(page, /function normalizeWalkableFloorConnections/);
+  assert.match(
+    page,
+    /tile\.kind === "floor" && !tile\.connected[\s\S]*?connected: true/,
+  );
+  assert.match(
+    page,
+    /connected:\s*tileKind === "water" \|\| tileKind === "lava"\s*\? connectedTextures\s*:\s*true/,
+  );
+  assert.match(page, /Connected surface/);
+  assert.doesNotMatch(page, /Connected materials|Connected textures/);
+  assert.doesNotMatch(
+    dungeonModel,
+    /styles\.includes\("Dilapidated"\) && !styles\.includes\("New"\)/,
+  );
+  assert.match(
+    page,
+    /tileKind === "void" \|\| tileKind === "water" \|\| tileKind === "lava"[\s\S]*?paintTiles\(floor, floorIndices, patch\)/,
+  );
   assert.match(page, /Create linked level/);
   assert.match(page, /Dynamic organic edges/);
   assert.match(page, /Reset balanced lighting/);

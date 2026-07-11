@@ -798,6 +798,19 @@ function validateProjectFile(value: unknown): value is {
   );
 }
 
+function normalizeWalkableFloorConnections(
+  floors: readonly DungeonFloor[],
+): DungeonFloor[] {
+  return floors.map((floor) => ({
+    ...floor,
+    tiles: floor.tiles.map((tile) =>
+      tile.kind === "floor" && !tile.connected
+        ? { ...tile, connected: true }
+        : tile,
+    ),
+  }));
+}
+
 function makeTopDownSvg(floor: DungeonFloor) {
   const size = 24;
   const rectangles = floor.tiles
@@ -1108,7 +1121,11 @@ export default function Home() {
           BIOME_STYLE_POOLS[first.wallBiome ?? first.biome][0],
       );
       setPaintElevation(first.elevation);
-      setConnectedTextures(first.connected);
+      setConnectedTextures(
+        first.kind === "water" || first.kind === "lava"
+          ? first.connected
+          : true,
+      );
       if (first.kind === "water" && first.liquid) {
         setWaterColor(first.liquid.color);
         setWaterOpacity(first.liquid.opacity);
@@ -1571,7 +1588,6 @@ export default function Home() {
                     biome: surfaceBiome,
                     floorStyle: style,
                     floorVariant: Math.floor(seedValue * 997),
-                    connected: connectedTextures,
                   }
                 : {
                     ...tile,
@@ -1633,7 +1649,7 @@ export default function Home() {
           floorStyle: paintFloorStyle,
           wallStyle: paintWallStyle,
           elevation: overrideFloorElevation ? paintElevation : snappedElevation,
-          connected: connectedTextures,
+          connected: true,
           liquid: undefined,
         };
         label = "Carve floor";
@@ -1842,7 +1858,10 @@ export default function Home() {
       floorStyle: paintFloorStyle,
       wallStyle: paintWallStyle,
       elevation: tileKind === "void" ? 0 : paintElevation,
-      connected: connectedTextures,
+      connected:
+        tileKind === "water" || tileKind === "lava"
+          ? connectedTextures
+          : true,
       liquid:
         tileKind === "water"
           ? {
@@ -1881,7 +1900,17 @@ export default function Home() {
               },
               [],
             );
-            next = clearProjectIndices(next, floorPosition, floorIndices, patch);
+            next =
+              tileKind === "void" || tileKind === "water" || tileKind === "lava"
+                ? clearProjectIndices(next, floorPosition, floorIndices, patch)
+                : {
+                    ...next,
+                    floors: next.floors.map((floor, indexOfFloor) =>
+                      indexOfFloor === floorPosition
+                        ? paintTiles(floor, floorIndices, patch)
+                        : floor,
+                    ),
+                  };
           }
           return next;
         },
@@ -2404,7 +2433,7 @@ export default function Home() {
             ...parsed.options,
             heightVariance: parsed.options.heightVariance ?? 12,
           },
-          floors: parsed.floors,
+          floors: normalizeWalkableFloorConnections(parsed.floors),
           lighting: {
             ...DEFAULT_LIGHTING,
             ...(parsed.lighting || {}),
@@ -2592,24 +2621,27 @@ export default function Home() {
   const infoDestination = infoConnector?.targetFloorId
     ? floors.find((floor) => floor.id === infoConnector.targetFloorId)
     : undefined;
-  const connectedNeighborCount = [
-    [infoX - 1, infoY],
-    [infoX + 1, infoY],
-    [infoX, infoY - 1],
-    [infoX, infoY + 1],
-  ].filter(([x, y]) => {
-    if (x < 0 || y < 0 || x >= currentFloor.width || y >= currentFloor.height) {
-      return false;
-    }
-    const neighbor = currentFloor.tiles[tileIndex(x, y, currentFloor.width)];
-    return (
-      infoTile?.connected &&
-      neighbor.connected &&
-      neighbor.kind === infoTile.kind &&
-      neighbor.biome === infoTile.biome &&
-      neighbor.elevation === infoTile.elevation
-    );
-  }).length;
+  const infoIsLiquid = infoTile?.kind === "water" || infoTile?.kind === "lava";
+  const connectedNeighborCount = infoIsLiquid
+    ? [
+        [infoX - 1, infoY],
+        [infoX + 1, infoY],
+        [infoX, infoY - 1],
+        [infoX, infoY + 1],
+      ].filter(([x, y]) => {
+        if (x < 0 || y < 0 || x >= currentFloor.width || y >= currentFloor.height) {
+          return false;
+        }
+        const neighbor = currentFloor.tiles[tileIndex(x, y, currentFloor.width)];
+        return (
+          infoTile.connected &&
+          neighbor.connected &&
+          neighbor.kind === infoTile.kind &&
+          neighbor.biome === infoTile.biome &&
+          neighbor.elevation === infoTile.elevation
+        );
+      }).length
+    : 0;
   return (
     <main className="studio-shell">
       <header className="command-bar">
@@ -3227,10 +3259,12 @@ export default function Home() {
                         <dt>Biome pairing</dt>
                         <dd>{BIOME_BY_ID[infoTile.biome].label} / {BIOME_BY_ID[infoTile.wallBiome ?? infoTile.biome].label}</dd>
                       </div>
-                      <div>
-                        <dt>Connections</dt>
-                        <dd>{infoTile.connected ? `${connectedNeighborCount} smooth edges` : "Disconnected"}</dd>
-                      </div>
+                      {infoIsLiquid && (
+                        <div>
+                          <dt>Connections</dt>
+                          <dd>{infoTile.connected ? `${connectedNeighborCount} smooth edges` : "Disconnected"}</dd>
+                        </div>
+                      )}
                     </dl>
                     <div className="tile-object-list">
                       <span>Objects on this tile</span>
@@ -3928,19 +3962,21 @@ export default function Home() {
                           }
                         />
                       </label>
-                      <label className="switch-field">
-                        <span>
-                          <strong>Connected materials</strong>
-                          <small>Blend with nearby compatible surfaces</small>
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={connectedTextures}
-                          onChange={(event) =>
-                            setConnectedTextures(event.target.checked)
-                          }
-                        />
-                      </label>
+                      {(tileKind === "water" || tileKind === "lava") && (
+                        <label className="switch-field">
+                          <span>
+                            <strong>Connected surface</strong>
+                            <small>Join neighboring liquid tiles seamlessly</small>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={connectedTextures}
+                            onChange={(event) =>
+                              setConnectedTextures(event.target.checked)
+                            }
+                          />
+                        </label>
+                      )}
                       {(tileKind === "water" || tileKind === "lava") && (
                         <div className="config-section">
                           <div className="config-section-header">
@@ -4473,19 +4509,6 @@ export default function Home() {
                             </label>
                           )}
                       </>
-                      <label className="switch-field">
-                        <span>
-                          <strong>Connected materials</strong>
-                          <small>Blend compatible neighboring surfaces</small>
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={connectedTextures}
-                          onChange={(event) =>
-                            setConnectedTextures(event.target.checked)
-                          }
-                        />
-                      </label>
                     </div>
                   </>
                 ) : tool === "floor-biome" || tool === "wall-biome" ? (
@@ -4647,19 +4670,6 @@ export default function Home() {
                           onChange={(event) => setBrushRadius(Number(event.target.value))}
                         />
                       </label>
-                      {tool === "floor-biome" && (
-                        <label className="switch-field">
-                          <span>
-                            <strong>Connected textures</strong>
-                            <small>Merge matching neighboring floor-style edges</small>
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={connectedTextures}
-                            onChange={(event) => setConnectedTextures(event.target.checked)}
-                          />
-                        </label>
-                      )}
                     </div>
                   </>
                 ) : tool === "water" || tool === "lava" ? (
