@@ -30,7 +30,7 @@ Open `http://localhost:3000`.
 
 ## Commands
 
-- `npm run dev` — start the vinext development server.
+- `npm run dev` — start the Next.js development server.
 - `npm run build` — create the production build.
 - `npm run lint` — run ESLint and React hook checks.
 - `npm test` — build and verify the rendered editor shell, renderer contract, exports, and generated art assets.
@@ -42,4 +42,4 @@ Open `http://localhost:3000`.
 - `components/DungeonViewport3D.tsx` — Three.js renderer, camera, generated walls, selection, painting, panning, and procedural models.
 - `lib/dungeon.ts` — deterministic generation and grid-domain operations.
 - `public/assets/` — generated PBR floor and wall atlases.
-- `.openai/hosting.json` — OpenAI Sites hosting bindings.
+- `.vercel/project.json` — local Vercel project link metadata.
