@@ -205,10 +205,18 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /brush-biome-grid/);
   assert.match(page, /surface-style-swatch is-floor/);
   assert.match(page, /surface-style-swatch is-wall/);
-  assert.match(page, /featureLibraryScope/);
-  assert.match(page, /surfaceLibraryScope/);
-  assert.match(page, /asset-scope-tabs/);
+  assert.doesNotMatch(page, /featureLibraryScope/);
+  assert.doesNotMatch(page, /surfaceLibraryScope/);
+  assert.doesNotMatch(page, /asset-scope-tabs/);
   assert.match(page, /asset-new-badge/);
+  assert.match(page, /id: "select-layout"/);
+  assert.match(page, /id: "select-terrain"/);
+  assert.match(page, /id: "select-structure"/);
+  assert.match(page, /id: "select-feature"/);
+  assert.match(page, /Delete \$\{floor\.name\}/);
+  assert.match(page, /Dungeon entrance/);
+  assert.match(page, /Dungeon exit/);
+  assert.match(page, /Rotation <output>\{featureRotation\}/);
   assert.match(page, /useState\("object:amethyst-fan"\)/);
   assert.match(page, /useState<SurfaceStyleId>\("floor-dark-oak-parquet"\)/);
   assert.match(page, /useState<SurfaceStyleId>\("wall-red-clay-brickwork"\)/);
@@ -282,6 +290,29 @@ test("blank and template starters satisfy the dungeon project contract", async (
         }
       }
     }
+
+    const linkedFloors = dungeon.createTemplateDungeon("descending-crown", "stone");
+    const removedId = linkedFloors[1].id;
+    const orphanedLinks = linkedFloors.flatMap((floor) =>
+      floor.connectors
+        .filter((connector) => connector.targetFloorId === removedId)
+        .map((connector) => ({ floorId: floor.id, connector })),
+    );
+    assert.ok(orphanedLinks.length > 0);
+    const remainingFloors = dungeon.deleteDungeonLevel(linkedFloors, 1);
+    assert.equal(remainingFloors.length, 2);
+    assert.deepEqual(remainingFloors.map((floor) => floor.index), [0, 1]);
+    assert.ok(
+      remainingFloors.every((floor) =>
+        floor.connectors.every((connector) => connector.targetFloorId !== removedId),
+      ),
+    );
+    for (const { floorId, connector } of orphanedLinks) {
+      const floor = remainingFloors.find((entry) => entry.id === floorId);
+      if (!floor) continue;
+      const index = dungeon.tileIndex(connector.x, connector.y, floor.width);
+      assert.equal(floor.tiles[index].feature, undefined);
+    }
   } finally {
     await server.close();
   }
@@ -303,7 +334,7 @@ test("every procedural model satisfies the semantic quality contract", async () 
       "/components/DungeonViewport3D.tsx",
     );
     const models = viewport.auditProceduralModelLibrary();
-    assert.equal(models.length, 279, "all 54 core and 225 expansion models should be audited");
+    assert.equal(models.length, 281, "all 56 core and 225 expansion models should be audited");
     assert.equal(new Set(models.map((model) => model.id)).size, models.length);
     for (const model of models) {
       assert.ok(
@@ -316,6 +347,28 @@ test("every procedural model satisfies the semantic quality contract", async () 
       );
       assert.ok(model.readableAs.length > 4, `${model.id} should declare its silhouette`);
     }
+
+    const tiles = Array.from({ length: 9 }, () => ({
+      kind: "floor",
+      biome: "stone",
+      elevation: 0,
+      connected: true,
+    }));
+    tiles[1] = { ...tiles[1], kind: "void" };
+    const floor = {
+      id: "sconce-test",
+      name: "Sconce test",
+      index: 0,
+      width: 3,
+      height: 3,
+      rooms: [],
+      connectors: [],
+      tiles,
+    };
+    assert.equal(viewport.wallSconceMountAngle(floor, 4), Math.PI);
+    floor.tiles[1] = { ...floor.tiles[1], kind: "floor" };
+    floor.tiles[5] = { ...floor.tiles[5], kind: "void" };
+    assert.equal(viewport.wallSconceMountAngle(floor, 4), Math.PI / 2);
   } finally {
     await server.close();
   }

@@ -383,7 +383,11 @@ button:disabled {
   cursor: crosshair;
 }
 
-.dungeon-canvas.tool-select {
+.dungeon-canvas.tool-select,
+.dungeon-canvas.tool-select-layout,
+.dungeon-canvas.tool-select-terrain,
+.dungeon-canvas.tool-select-structure,
+.dungeon-canvas.tool-select-feature {
   cursor: cell;
 }
 
@@ -2128,35 +2132,67 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 7px;
 }
 
-.level-list > button {
+.level-list-item {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 18px;
+  grid-template-columns: minmax(0, 1fr) 34px;
   align-items: center;
-  gap: 8px;
   min-height: 54px;
-  padding: 7px 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  text-align: left;
+  overflow: hidden;
 }
 
-.level-list > button:hover,
-.level-list > button.is-active {
+.level-list-item:hover,
+.level-list-item.is-active {
   border-color: var(--line-strong);
   color: var(--text);
 }
 
-.level-list > button.is-active {
+.level-list-item.is-active {
   border-color: rgba(77, 224, 210, 0.42);
   background: var(--cyan-soft);
 }
 
-.level-list > button > span:first-child {
+.level-select-button {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 7px 9px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.level-select-button > span:first-child {
   color: var(--cyan);
   font-family: "Geist Mono", ui-monospace, monospace;
   font-size: 10px;
+}
+
+.level-delete-button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+}
+
+.level-delete-button:hover:not(:disabled) {
+  background: rgba(236, 92, 92, 0.12);
+  color: #ff8d8d;
+}
+
+.level-delete-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
 }
 
 .level-list strong,

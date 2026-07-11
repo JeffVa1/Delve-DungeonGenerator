@@ -26,6 +26,10 @@ export type DungeonViewMode = "top" | "iso" | "orbit";
 export type WallVisibility = "auto" | "full" | "hidden";
 export type ViewportTool =
   | "select"
+  | "select-layout"
+  | "select-terrain"
+  | "select-structure"
+  | "select-feature"
   | "floor"
   | "room"
   | "floor-biome"
@@ -35,6 +39,8 @@ export type ViewportTool =
   | "elevation"
   | "connector"
   | "door"
+  | "dungeon-entrance"
+  | "dungeon-exit"
   | "feature"
   | "lighting"
   | "pan"
@@ -155,6 +161,8 @@ interface FeatureModelQualitySpec {
  * generic primitive.
  */
 const CORE_FEATURE_MODEL_QUALITY = {
+  "dungeon-entrance": { readableAs: "fortified descending dungeon entrance", requiredParts: ["entrance-pillar", "entrance-lintel", "entrance-step"] },
+  "dungeon-exit": { readableAs: "illuminated ascending dungeon exit", requiredParts: ["exit-pillar", "exit-lintel", "exit-beacon"] },
   "stairs-up": { readableAs: "ascending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   "stairs-down": { readableAs: "descending stone stairway", requiredParts: ["stair-0", "stair-handrail"] },
   ladder: { readableAs: "hooked rung ladder", requiredParts: ["ladder-rail", "ladder-rung", "ladder-hook"] },
@@ -827,7 +835,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     const baseSelection = event.shiftKey
       ? new Set(props.selected)
       : new Set<number>();
-    if (props.tool === "select") {
+    if (isSelectionTool(props.tool)) {
       const selectionMode = props.selectionMode ?? "rectangle";
       if (selectionMode !== "rectangle") {
         publishSelection(
@@ -1042,7 +1050,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
         x: index % props.floor.width,
         y: Math.floor(index / props.floor.width),
       };
-      if (props.tool === "select") {
+      if (isSelectionTool(props.tool)) {
         const base = event.shiftKey ? new Set(props.selected) : new Set<number>();
         publishSelection(
           selectByMode(
@@ -1518,7 +1526,9 @@ function buildDungeonWorld(
       tile.elevation * ELEVATION_STEP + 0.01,
       tileWorldZ(y, floor.height),
     );
-    feature.rotation.y = ((index * 13) % 4) * (Math.PI / 2);
+    feature.rotation.y = THREE.MathUtils.degToRad(
+      tile.featureConfig?.rotation ?? ((index * 13) % 4) * 90,
+    );
     if (tile.feature === "door" && tile.door) {
       applyDoorAppearance(feature, tile.door, index);
     }
@@ -1556,10 +1566,20 @@ function buildDungeonWorld(
       tile.elevation * ELEVATION_STEP + 0.01,
       tileWorldZ(y, floor.height),
     );
-    fixture.rotation.y = orientationAngle(
-      renderTile.light?.orientation,
-      ((index * 13) % 4) * (Math.PI / 2),
-    );
+    const automaticWallMount =
+      renderTile.lightFixture === "wall-sconce" &&
+      (!renderTile.light?.orientation || renderTile.light.orientation === "auto")
+        ? wallSconceMountAngle(floor, index)
+        : undefined;
+    fixture.rotation.y =
+      orientationAngle(
+        renderTile.light?.orientation,
+        automaticWallMount ?? ((index * 13) % 4) * (Math.PI / 2),
+      ) + THREE.MathUtils.degToRad(tile.lightFeatureConfig?.rotation ?? 0);
+    if (automaticWallMount !== undefined) {
+      fixture.position.x += Math.sin(automaticWallMount) * 0.09;
+      fixture.position.z += Math.cos(automaticWallMount) * 0.09;
+    }
     tintFeatureGlow(fixture, renderTile.light?.color);
     root.add(fixture);
     const glow = (fixture.userData.glow as FeatureGlow | undefined) ?? {
@@ -2132,6 +2152,35 @@ function createElevationWallMaterial(
     styles,
     tile.floorStyle,
   );
+}
+
+export function wallSconceMountAngle(
+  floor: DungeonFloor,
+  index: number,
+): number | undefined {
+  const tile = floor.tiles[index];
+  if (!tile || tile.kind === "void") return undefined;
+  const x = index % floor.width;
+  const y = Math.floor(index / floor.width);
+  const directions = [
+    { x, y: y - 1, angle: Math.PI },
+    { x: x + 1, y, angle: Math.PI / 2 },
+    { x, y: y + 1, angle: 0 },
+    { x: x - 1, y, angle: -Math.PI / 2 },
+  ];
+  const wall = directions.find((direction) => {
+    if (
+      direction.x < 0 ||
+      direction.y < 0 ||
+      direction.x >= floor.width ||
+      direction.y >= floor.height
+    ) {
+      return true;
+    }
+    const neighbor = floor.tiles[direction.y * floor.width + direction.x];
+    return neighbor.kind === "void" || neighbor.elevation !== tile.elevation;
+  });
+  return wall?.angle;
 }
 
 function createLiquidSideTexture(kind: "water" | "lava", color: THREE.Color) {
@@ -3159,7 +3208,29 @@ function createFeatureModel(
     }
   };
 
-  if (feature === "stairs-up" || feature === "stairs-down") {
+  if (feature === "dungeon-entrance") {
+    for (const x of [-0.34, 0.34]) {
+      box("entrance-pillar", [0.18, 0.9, 0.2], m.darkStone, [x, 0.45, 0.2]);
+      box("entrance-foot", [0.25, 0.12, 0.28], m.stone, [x, 0.06, 0.2]);
+    }
+    box("entrance-lintel", [0.86, 0.2, 0.24], m.stone, [0, 0.94, 0.2]);
+    for (let step = 0; step < 4; step += 1) {
+      box("entrance-step", [0.58, 0.06, 0.18], step % 2 ? m.stone : m.darkStone, [0, 0.03 + step * 0.035, -0.3 + step * 0.17]);
+    }
+    box("entrance-threshold", [0.72, 0.08, 0.16], m.bronze, [0, 0.08, 0.35]);
+  } else if (feature === "dungeon-exit") {
+    for (const x of [-0.34, 0.34]) {
+      box("exit-pillar", [0.17, 0.86, 0.2], m.stone, [x, 0.43, 0.18]);
+      mesh("exit-finial", () => new THREE.ConeGeometry(0.11, 0.28, 8), m.gold, [x, 1, 0.18]);
+    }
+    box("exit-lintel", [0.84, 0.18, 0.24], m.darkStone, [0, 0.9, 0.18]);
+    for (let step = 0; step < 4; step += 1) {
+      box("exit-step", [0.58, 0.06 + step * 0.025, 0.18], m.stone, [0, 0.03 + step * 0.025, 0.3 - step * 0.17]);
+    }
+    const beacon = mesh("exit-beacon", () => new THREE.OctahedronGeometry(0.12), m.cyanGlow, [0, 1.02, 0.18]);
+    context.animations.push({ object: beacon, kind: "crystal", phase: index, baseY: 1.02 });
+    group.userData.glow = { color: 0x64eef4, intensity: 1.8, distance: 4.2, height: 1.02 };
+  } else if (feature === "stairs-up" || feature === "stairs-down") {
     for (let step = 0; step < 5; step += 1) {
       const visualStep = feature === "stairs-up" ? step : 4 - step;
       box(
@@ -4446,13 +4517,17 @@ function brushIndices(floor: DungeonFloor, center: TileHit, brushRadius: number)
 }
 
 function brushSizeForTool(tool: ViewportTool, brushRadius: number) {
-  return ["room", "connector", "door", "feature", "lighting"].includes(tool)
+  return ["room", "connector", "door", "dungeon-entrance", "dungeon-exit", "feature", "lighting"].includes(tool)
     ? 1
     : brushRadius;
 }
 
 function supportsPaintStroke(tool: ViewportTool) {
-  return !["room", "connector", "door", "feature", "lighting"].includes(tool);
+  return !["room", "connector", "door", "dungeon-entrance", "dungeon-exit", "feature", "lighting"].includes(tool);
+}
+
+function isSelectionTool(tool: ViewportTool) {
+  return tool === "select" || tool.startsWith("select-");
 }
 
 function tileLine(from: TileHit, to: TileHit) {
