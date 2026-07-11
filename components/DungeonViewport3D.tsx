@@ -373,6 +373,8 @@ interface SceneState {
   texturesReady: boolean;
 }
 
+type SurfaceTextureCache = Map<string, THREE.Texture>;
+
 interface PanDrag {
   mode: "pan";
   pointerId: number;
@@ -1225,7 +1227,6 @@ function buildDungeonWorld(
       biome: BiomeId;
       kind: Tile["kind"];
       style?: SurfaceStyleId;
-      variant: number;
       indices: number[];
       liquid?: TileLiquidAppearance;
     }
@@ -1237,7 +1238,6 @@ function buildDungeonWorld(
       tile.kind,
       tile.biome,
       tile.floorStyle ?? "biome-default",
-      tile.kind === "floor" ? (tile.floorVariant ?? index) % 4 : 0,
       liquid?.color ?? "default",
       liquid?.opacity ?? "default",
       liquid?.roughness ?? "default",
@@ -1247,7 +1247,6 @@ function buildDungeonWorld(
       biome: tile.biome,
       kind: tile.kind,
       style: tile.floorStyle,
-      variant: tile.kind === "floor" ? (tile.floorVariant ?? index) % 4 : 0,
       indices: [],
       liquid,
     };
@@ -1256,8 +1255,10 @@ function buildDungeonWorld(
   });
 
   const ownedMaterials: THREE.Material[] = [groundMaterial];
+  const surfaceTextures: SurfaceTextureCache = new Map();
   for (const entry of floorGroups.values()) {
     const material = createFloorMaterial(
+      surfaceTextures,
       state.floorAtlas,
       state.floorExpansionAtlas,
       entry.biome,
@@ -1265,7 +1266,6 @@ function buildDungeonWorld(
       styleSet,
       entry.liquid,
       entry.style,
-      entry.variant,
     );
     ownedMaterials.push(material);
     if (entry.kind === "water" || entry.kind === "lava") {
@@ -1276,12 +1276,27 @@ function buildDungeonWorld(
         baseEmissiveIntensity: material.emissiveIntensity,
       });
     }
-    const mesh = new THREE.InstancedMesh(
+    const geometry =
       entry.kind === "water" || entry.kind === "lava"
         ? entry.liquid?.edgeStyle === "organic"
           ? organicLiquidGeometry
           : liquidGeometry
-        : floorGeometry,
+        : floorGeometry.clone();
+    if (entry.kind === "floor") {
+      const uvOffsets = new Float32Array(entry.indices.length * 2);
+      entry.indices.forEach((index, instanceIndex) => {
+        const x = index % floor.width;
+        const y = Math.floor(index / floor.width);
+        uvOffsets[instanceIndex * 2] = x;
+        uvOffsets[instanceIndex * 2 + 1] = -y;
+      });
+      geometry.setAttribute(
+        "surfaceUvOffset",
+        new THREE.InstancedBufferAttribute(uvOffsets, 2),
+      );
+    }
+    const mesh = new THREE.InstancedMesh(
+      geometry,
       material,
       entry.indices.length,
     );
@@ -1383,6 +1398,7 @@ function buildDungeonWorld(
       if (junctions) root.add(junctions);
     }
   }
+  floorGeometry.dispose();
 
   const pickGeometry = new THREE.BoxGeometry(0.98, 0.025, 0.98);
   const pickMaterial = new THREE.MeshBasicMaterial({
@@ -1415,7 +1431,14 @@ function buildDungeonWorld(
   root.add(pickMesh);
   state.pickMesh = pickMesh;
 
-  buildWalls(state, root, floor, styleSet, ownedMaterials);
+  buildWalls(
+    state,
+    root,
+    floor,
+    styleSet,
+    ownedMaterials,
+    surfaceTextures,
+  );
 
   const featureContext: FeatureBuildContext = {
     materials: createFeatureMaterials(),
@@ -1575,6 +1598,7 @@ function buildWalls(
   floor: DungeonFloor,
   styles: ReadonlySet<string>,
   ownedMaterials: THREE.Material[],
+  surfaceTextures: SurfaceTextureCache,
 ) {
   const wallXGeometry = new THREE.BoxGeometry(
     WALL_THICKNESS,
@@ -1590,17 +1614,16 @@ function buildWalls(
   const stepMaterials = new Map<string, THREE.Material>();
   const exteriorMaterialFor = (tile: Tile) => {
     const biome = tile.wallBiome ?? tile.biome;
-    const variant = (tile.wallVariant ?? 0) % 4;
-    const key = `${biome}:${tile.wallStyle ?? "biome-default"}:${variant}`;
+    const key = `${biome}:${tile.wallStyle ?? "biome-default"}`;
     const current = exteriorMaterials.get(key);
     if (current) return current;
     const material = createWallMaterial(
+      surfaceTextures,
       state.wallAtlas,
       state.wallExpansionAtlas,
       biome,
       styles,
       tile.wallStyle,
-      variant,
     );
     exteriorMaterials.set(key, material);
     ownedMaterials.push(material);
@@ -1611,7 +1634,6 @@ function buildWalls(
       tile.kind,
       tile.biome,
       tile.floorStyle ?? "biome-default",
-      (tile.floorVariant ?? 0) % 4,
       tile.liquid?.color ?? "default",
       tile.liquid?.opacity ?? "default",
       tile.liquid?.roughness ?? "default",
@@ -1619,6 +1641,7 @@ function buildWalls(
     const current = stepMaterials.get(key);
     if (current) return current;
     const material = createElevationWallMaterial(
+      surfaceTextures,
       state.floorAtlas,
       state.floorExpansionAtlas,
       tile,
@@ -1721,6 +1744,7 @@ function buildWalls(
 }
 
 function createFloorMaterial(
+  surfaceTextures: SurfaceTextureCache,
   atlas: THREE.Texture,
   expansionAtlas: THREE.Texture,
   biome: BiomeId,
@@ -1728,7 +1752,6 @@ function createFloorMaterial(
   styles: ReadonlySet<string>,
   liquid?: TileLiquidAppearance,
   surfaceStyle?: SurfaceStyleId,
-  variant = 0,
 ) {
   const surface = surfaceStyle ? SURFACE_STYLE_BY_ID[surfaceStyle] : undefined;
   const cell =
@@ -1741,8 +1764,8 @@ function createFloorMaterial(
           : FLOOR_ATLAS_CELL[biome];
   const sourceAtlas = surface?.atlas === "expansion" ? expansionAtlas : atlas;
   const gridSize = surface?.atlas === "expansion" ? 5 : 4;
-  const map = atlasSlice(sourceAtlas, cell, true, gridSize);
-  const bumpMap = atlasSlice(sourceAtlas, cell, false, gridSize);
+  const map = atlasSlice(surfaceTextures, sourceAtlas, cell, true, gridSize);
+  const bumpMap = atlasSlice(surfaceTextures, sourceAtlas, cell, false, gridSize);
   if (kind === "water") {
     return new THREE.MeshPhysicalMaterial({
       color: safeColor(liquid?.color, 0x5ccbd6),
@@ -1781,8 +1804,7 @@ function createFloorMaterial(
       new THREE.Color(0xa88dca),
       haunted ? 0.13 : 0,
     );
-  floorColor.offsetHSL((variant - 1.5) * 0.006, (variant - 1.5) * 0.012, (variant - 1.5) * 0.018);
-  return new THREE.MeshStandardMaterial({
+  return enableWorldAlignedSurfaceUv(new THREE.MeshStandardMaterial({
     color: floorColor,
     map,
     bumpMap,
@@ -1791,7 +1813,7 @@ function createFloorMaterial(
     metalness: biome === "crystal" || biome === "ice" ? 0.13 : 0.03,
     emissive: haunted ? 0x171029 : biome === "crystal" ? 0x08252b : 0x000000,
     emissiveIntensity: haunted || biome === "crystal" ? 0.32 : 0,
-  });
+  }));
 }
 
 function createOrganicLiquidGeometry() {
@@ -2026,12 +2048,12 @@ function applyDoorAppearance(
 }
 
 function createWallMaterial(
+  surfaceTextures: SurfaceTextureCache,
   atlas: THREE.Texture,
   expansionAtlas: THREE.Texture,
   biome: BiomeId,
   styles: ReadonlySet<string>,
   surfaceStyle?: SurfaceStyleId,
-  variant = 0,
 ) {
   const ancientCell: Partial<Record<BiomeId, number>> = {
     stone: 8,
@@ -2051,10 +2073,9 @@ function createWallMaterial(
       : FLOOR_ATLAS_CELL[biome];
   const sourceAtlas = surface?.atlas === "expansion" ? expansionAtlas : atlas;
   const gridSize = surface?.atlas === "expansion" ? 5 : 4;
-  const map = atlasSlice(sourceAtlas, cell, true, gridSize);
-  const bumpMap = atlasSlice(sourceAtlas, cell, false, gridSize);
+  const map = atlasSlice(surfaceTextures, sourceAtlas, cell, true, gridSize);
+  const bumpMap = atlasSlice(surfaceTextures, sourceAtlas, cell, false, gridSize);
   const wallColor = new THREE.Color(BIOME_TINT[biome]);
-  wallColor.offsetHSL((variant - 1.5) * 0.005, (variant - 1.5) * 0.01, (variant - 1.5) * 0.02);
   return new THREE.MeshStandardMaterial({
     color: wallColor,
     map,
@@ -2066,6 +2087,7 @@ function createWallMaterial(
 }
 
 function createElevationWallMaterial(
+  surfaceTextures: SurfaceTextureCache,
   floorAtlas: THREE.Texture,
   floorExpansionAtlas: THREE.Texture,
   tile: Tile,
@@ -2103,12 +2125,12 @@ function createElevationWallMaterial(
     });
   }
   return createWallMaterial(
+    surfaceTextures,
     floorAtlas,
     floorExpansionAtlas,
     tile.biome,
     styles,
     tile.floorStyle,
-    (tile.floorVariant ?? 0) % 4,
   );
 }
 
@@ -2142,25 +2164,110 @@ function createLiquidSideTexture(kind: "water" | "lava", color: THREE.Color) {
   return texture;
 }
 
+function enableWorldAlignedSurfaceUv(material: THREE.MeshStandardMaterial) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+#ifdef USE_INSTANCING
+attribute vec2 surfaceUvOffset;
+#endif`,
+      )
+      .replace(
+        "#include <uv_vertex>",
+        `#include <uv_vertex>
+#ifdef USE_INSTANCING
+  #ifdef USE_MAP
+    vMapUv += surfaceUvOffset;
+  #endif
+  #ifdef USE_BUMPMAP
+    vBumpMapUv += surfaceUvOffset;
+  #endif
+#endif`,
+      );
+  };
+  material.customProgramCacheKey = () => "world-aligned-mirrored-surface-v1";
+  return material;
+}
+
 function atlasSlice(
+  cache: SurfaceTextureCache,
   atlas: THREE.Texture,
   cell: number,
   colorTexture: boolean,
   gridSize = 4,
 ) {
-  const texture = atlas.clone();
-  texture.colorSpace = colorTexture ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  const scale = 1 / gridSize;
-  texture.repeat.set(scale, scale);
-  texture.offset.set(
-    (cell % gridSize) * scale,
-    (gridSize - 1 - Math.floor(cell / gridSize)) * scale,
+  const key = `${atlas.uuid}:${gridSize}:${cell}:${colorTexture ? "color" : "data"}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
+
+  const image = atlas.image as CanvasImageSource & {
+    naturalWidth?: number;
+    naturalHeight?: number;
+    width?: number;
+    height?: number;
+  };
+  const imageWidth = image?.naturalWidth ?? image?.width ?? 0;
+  const imageHeight = image?.naturalHeight ?? image?.height ?? 0;
+  if (typeof document === "undefined" || !image || !imageWidth || !imageHeight) {
+    const texture = atlas.clone();
+    texture.colorSpace = colorTexture ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    texture.wrapS = THREE.ClampToEdgeWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    const scale = 1 / gridSize;
+    const insetX = imageWidth ? 0.5 / imageWidth : 0;
+    const insetY = imageHeight ? 0.5 / imageHeight : 0;
+    texture.repeat.set(scale - insetX * 2, scale - insetY * 2);
+    texture.offset.set(
+      (cell % gridSize) * scale + insetX,
+      (gridSize - 1 - Math.floor(cell / gridSize)) * scale + insetY,
+    );
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    cache.set(key, texture);
+    return texture;
+  }
+
+  const column = cell % gridSize;
+  const row = Math.floor(cell / gridSize);
+  const sourceX = Math.round((column * imageWidth) / gridSize);
+  const sourceY = Math.round((row * imageHeight) / gridSize);
+  const sourceRight = Math.round(((column + 1) * imageWidth) / gridSize);
+  const sourceBottom = Math.round(((row + 1) * imageHeight) / gridSize);
+  const gutter = Math.max(
+    1,
+    Math.round(Math.min(sourceRight - sourceX, sourceBottom - sourceY) / 160),
   );
+  const sourceWidth = Math.max(1, sourceRight - sourceX - gutter * 2);
+  const sourceHeight = Math.max(1, sourceBottom - sourceY - gutter * 2);
+  const canvas = document.createElement("canvas");
+  canvas.width = sourceWidth;
+  canvas.height = sourceHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not isolate a dungeon surface texture");
+  context.drawImage(
+    image,
+    sourceX + gutter,
+    sourceY + gutter,
+    sourceWidth,
+    sourceHeight,
+    0,
+    0,
+    sourceWidth,
+    sourceHeight,
+  );
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = colorTexture ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = THREE.MirroredRepeatWrapping;
+  texture.wrapT = THREE.MirroredRepeatWrapping;
+  texture.anisotropy = atlas.anisotropy;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.needsUpdate = true;
+  cache.set(key, texture);
   return texture;
 }
 

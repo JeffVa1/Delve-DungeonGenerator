@@ -84,6 +84,19 @@ test("ships the renderer, editing workflows, and generated art", async () => {
     viewport,
     /new THREE\.BoxGeometry\(TILE_SIZE, TILE_DEPTH, TILE_SIZE\)/,
   );
+  assert.match(viewport, /new THREE\.InstancedBufferAttribute\(uvOffsets, 2\)/);
+  assert.match(viewport, /uvOffsets\[instanceIndex \* 2\] = x/);
+  assert.match(viewport, /uvOffsets\[instanceIndex \* 2 \+ 1\] = -y/);
+  assert.match(viewport, /function enableWorldAlignedSurfaceUv/);
+  assert.match(viewport, /attribute vec2 surfaceUvOffset/);
+  assert.match(viewport, /vMapUv \+= surfaceUvOffset/);
+  assert.match(viewport, /vBumpMapUv \+= surfaceUvOffset/);
+  assert.match(viewport, /new THREE\.CanvasTexture\(canvas\)/);
+  assert.match(viewport, /THREE\.MirroredRepeatWrapping/);
+  assert.doesNotMatch(
+    viewport,
+    /tile\.kind === "floor" \? \(tile\.floorVariant \?\? index\) % 4 : 0/,
+  );
   assert.match(
     viewport,
     /new THREE\.BoxGeometry\(\s*WALL_THICKNESS,\s*1,\s*WALL_SEGMENT_LENGTH/,
