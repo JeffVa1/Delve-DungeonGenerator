@@ -9,6 +9,7 @@ import {
   EXPANSION_OBJECT_ASSETS,
   EXPANSION_SURFACE_ASSETS,
 } from "@/lib/asset-expansion";
+import { featureFootprint, type GridFootprint } from "@/lib/model-catalog";
 
 export type FeatureCategoryId =
   | "furniture"
@@ -29,6 +30,7 @@ export interface FeatureDefinition {
   collection: "core" | "expansion";
   label: string;
   description: string;
+  footprint: GridFootprint;
 }
 
 export const FEATURE_CATEGORIES: ReadonlyArray<{
@@ -59,6 +61,7 @@ const objects = (
     collection: "core",
     label,
     description,
+    footprint: featureFootprint(id),
   }));
 
 const lights = (
@@ -72,6 +75,7 @@ const lights = (
     collection: "core",
     label,
     description,
+    footprint: featureFootprint(id),
   }));
 
 export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
@@ -91,7 +95,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
   ]),
   ...objects("altars", [
     ["altar", "Stone altar", "Raised ritual stone"],
-    ["brazier", "Ritual brazier", "Decorative raised fire bowl"],
+    ["ritual-brazier", "Ritual brazier", "Ornate decorative fire bowl with a runed base"],
     ["nature-shrine", "Nature shrine", "Roots and offerings around a shrine"],
     ["arcane-altar", "Arcane altar", "Runed focus for magical rites"],
     ["sacrificial-altar", "Sacrificial altar", "Dark slab with channels and restraints"],
@@ -149,6 +153,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     collection: "expansion" as const,
     label: asset.label,
     description: asset.description,
+    footprint: featureFootprint(asset.id),
   })),
   ...EXPANSION_LIGHT_ASSETS.map((asset) => ({
     key: `light:${asset.id}`,
@@ -158,6 +163,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     collection: "expansion" as const,
     label: asset.label,
     description: asset.description,
+    footprint: featureFootprint(asset.id),
   })),
 ];
 

@@ -113,6 +113,28 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /tile\.floorStyle/);
   assert.match(viewport, /FEATURE_MODEL_STANDARD/);
   assert.match(viewport, /version:\s*3/);
+  assert.match(viewport, /pending\.userData\.modelPending = true/);
+  assert.match(viewport, /requestRuntimeAsset\(part, rebuildWhenComplete\)/);
+  assert.match(
+    viewport,
+    /useLayoutEffect\(\(\) => \{\s*propsRef\.current = props;/,
+    "the event ref must update before the browser can place an object",
+  );
+  assert.match(
+    viewport,
+    /placement:\s*discretePlacement \? drag\.placement : undefined/,
+    "pointer release must use the descriptor captured with the visible ghost",
+  );
+  assert.match(
+    viewport,
+    /appearance\?\.modelSource \?\? featureModelSource\(String\(feature\)\)/,
+    "scene rebuilds must honor the source stored on the placed object",
+  );
+  assert.doesNotMatch(
+    viewport,
+    /runtimeModelIsReady\(previewId\)[\s\S]{0,120}["']procedural["']/,
+    "placement must not choose a procedural stand-in while an exact model loads",
+  );
   assert.match(viewport, /type FeatureColorRole = "biome" \| "accent" \| "fixed"/);
   assert.match(viewport, /function createFeatureBoxGeometry/);
   assert.match(viewport, /featureColorRole/);
@@ -134,7 +156,10 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   }
   assert.match(viewport, /feature === "door"/);
   assert.match(viewport, /function supportsPaintStroke/);
-  assert.match(viewport, /propsRef\.current\.onPaint\(\[\.\.\.drag\.painted\],\s*\{/);
+  assert.match(
+    viewport,
+    /propsRef\.current\.onPaint\(discretePlacement \? \[drag\.lastHit\.index\] : \[\.\.\.drag\.painted\],\s*\{/,
+  );
   assert.match(viewport, /kind:\s*"boundary"\s*\|\s*"elevation"/);
   assert.match(viewport, /wall\.kind === "elevation"/);
   assert.match(viewport, /lightFixture/);
@@ -164,7 +189,20 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /mythgrid-floor-material-variants\.png/);
   assert.match(viewport, /mythgrid-wall-material-variants\.png/);
   assert.match(viewport, /function applyFeatureVariation/);
+  assert.match(viewport, /function syncPlacementPreviewRoot/);
+  assert.match(viewport, /direction \* 15/);
+  assert.match(viewport, /mode: "move-placement"/);
+  assert.match(viewport, /syncMovePlacementPreviewRoot/);
+  assert.match(viewport, /featurePreview/);
+  assert.match(viewport, /ghost\.rotation\.y/);
   assert.match(page, /schemaVersion:\s*2/);
+  assert.match(page, /const placement = context\?\.placement/);
+  assert.match(page, /placeFeatureFootprint/);
+  assert.match(page, /moveFeatureFootprint/);
+  assert.match(page, /onPreviewRotationChange=\{setFeatureRotation\}/);
+  assert.match(page, /onMovePlacement=\{movePlacement\}/);
+  assert.match(page, /rotatedFootprint/);
+  assert.match(dungeonModel, /patchFeatureId !== featureId/);
   assert.match(page, /3D view PNG/);
   assert.match(page, /Top-down SVG/);
   assert.match(page, /3D level OBJ/);
@@ -349,6 +387,391 @@ test("blank and template starters satisfy the dungeon project contract", async (
   }
 });
 
+test("multi-tile features rotate, reject invalid footprints, and clear as one object", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const dungeon = await server.ssrLoadModule("/lib/dungeon.ts");
+    const models = await server.ssrLoadModule("/lib/model-catalog.ts");
+    const floor = {
+      id: "footprint-test",
+      name: "Footprint test",
+      index: 0,
+      width: 4,
+      height: 3,
+      rooms: [],
+      connectors: [],
+      tiles: Array.from({ length: 12 }, () => ({
+        kind: "floor",
+        biome: "stone",
+        elevation: 0,
+        connected: true,
+      })),
+    };
+    const patch = {
+      feature: "long-banquet-table",
+      featureConfig: {
+        biome: "stone",
+        hue: 0,
+        saturation: 100,
+        rotation: 0,
+        variation: 20,
+        variant: 1,
+      },
+    };
+
+    assert.deepEqual(models.featureFootprint("long-banquet-table"), {
+      width: 2,
+      height: 1,
+    });
+    assert.deepEqual(models.rotatedFootprint("long-banquet-table", 90), {
+      width: 1,
+      height: 2,
+    });
+    assert.equal(
+      dungeon.featurePlacementIsValid(
+        floor,
+        3,
+        "long-banquet-table",
+        0,
+        "feature",
+      ),
+      false,
+    );
+    assert.equal(
+      dungeon.placeFeatureFootprint(
+        floor,
+        0,
+        "long-banquet-table",
+        0,
+        "feature",
+        { ...patch, feature: "storage-cabinet" },
+      ),
+      null,
+      "the footprint ID and saved object ID must never diverge",
+    );
+
+    const placed = dungeon.placeFeatureFootprint(
+      floor,
+      0,
+      "long-banquet-table",
+      0,
+      "feature",
+      patch,
+    );
+    assert.ok(placed);
+    assert.equal(placed.tiles[0].feature, "long-banquet-table");
+    assert.equal(placed.tiles[0].featureAnchor, 0);
+    assert.equal(placed.tiles[1].feature, undefined);
+    assert.equal(placed.tiles[1].featureAnchor, 0);
+    assert.equal(
+      dungeon.featurePlacementIsValid(
+        placed,
+        1,
+        "long-banquet-table",
+        90,
+        "feature",
+      ),
+      false,
+    );
+
+    const cleared = dungeon.clearFeatureFootprints(placed, [1], "feature");
+    assert.equal(cleared.tiles[0].feature, undefined);
+    assert.equal(cleared.tiles[0].featureAnchor, undefined);
+    assert.equal(cleared.tiles[1].featureAnchor, undefined);
+
+    const rotated = dungeon.placeFeatureFootprint(
+      floor,
+      0,
+      "long-banquet-table",
+      90,
+      "feature",
+      {
+        ...patch,
+        featureConfig: { ...patch.featureConfig, rotation: 90 },
+      },
+    );
+    assert.ok(rotated);
+    assert.equal(rotated.tiles[0].featureAnchor, 0);
+    assert.equal(rotated.tiles[4].featureAnchor, 0);
+
+    const moved = dungeon.moveFeatureFootprint(
+      placed,
+      0,
+      5,
+      "feature",
+      90,
+    );
+    assert.ok(moved);
+    assert.equal(moved.tiles[0].feature, undefined);
+    assert.equal(moved.tiles[1].featureAnchor, undefined);
+    assert.equal(moved.tiles[5].feature, "long-banquet-table");
+    assert.equal(moved.tiles[5].featureAnchor, 5);
+    assert.equal(moved.tiles[9].featureAnchor, 5);
+    assert.equal(moved.tiles[5].featureConfig.rotation, 90);
+    assert.equal(moved.tiles[5].featureConfig.variant, 1);
+    assert.equal(
+      dungeon.moveFeatureFootprint(placed, 0, 3, "feature", 0),
+      null,
+      "a move must be rejected when the destination footprint leaves the grid",
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("connectors carve paired footprints across floor and void tiles", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const dungeon = await server.ssrLoadModule("/lib/dungeon.ts");
+    const makeFloor = (id) => ({
+      id,
+      name: id,
+      index: 0,
+      width: 4,
+      height: 3,
+      rooms: [],
+      connectors: [],
+      tiles: Array.from({ length: 12 }, () => ({
+        kind: "void",
+        biome: "stone",
+        elevation: 0,
+        connected: true,
+      })),
+    });
+    const source = makeFloor("source");
+    source.tiles[5] = { ...source.tiles[5], kind: "floor", elevation: 2 };
+    const target = makeFloor("target");
+
+    assert.equal(
+      dungeon.connectorPlacementIsValid(source, 5, "stairs-down", true),
+      true,
+    );
+    assert.equal(
+      dungeon.connectorPlacementIsValid(source, 5, "stairs-down", true, 90),
+      true,
+      "linked connector footprints should rotate with their preview",
+    );
+    assert.equal(
+      dungeon.connectorPlacementIsValid(target, 5, "stairs-up", false),
+      true,
+    );
+    const preparedSource = dungeon.prepareConnectorFootprint(
+      source,
+      5,
+      "stairs-down",
+      true,
+    );
+    const preparedTarget = dungeon.prepareConnectorFootprint(
+      target,
+      5,
+      "stairs-up",
+      false,
+    );
+    assert.ok(preparedSource);
+    assert.ok(preparedTarget);
+    for (const index of [5, 6]) {
+      assert.equal(preparedSource.tiles[index].kind, "floor");
+      assert.equal(preparedSource.tiles[index].elevation, 2);
+      assert.equal(preparedTarget.tiles[index].kind, "floor");
+      assert.equal(preparedTarget.tiles[index].elevation, 0);
+    }
+
+    const placed = dungeon.placeFeatureFootprint(
+      preparedSource,
+      5,
+      "stairs-down",
+      0,
+      "feature",
+      {
+        feature: "stairs-down",
+        featureConfig: {
+          biome: "stone",
+          hue: 0,
+          saturation: 100,
+          rotation: 0,
+          variation: 20,
+          variant: 1,
+          modelSource: "procedural",
+        },
+      },
+    );
+    assert.ok(placed);
+    assert.equal(placed.tiles[5].feature, "stairs-down");
+    assert.equal(placed.tiles[5].featureConfig.modelSource, "procedural");
+    assert.equal(placed.tiles[6].featureAnchor, 5);
+  } finally {
+    await server.close();
+  }
+});
+
+test("external models are exact, exclusive, and resolve to checked-in CC0 assets", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const catalog = await server.ssrLoadModule("/lib/editor-catalog.ts");
+    const models = await server.ssrLoadModule("/lib/model-catalog.ts");
+    const viewport = await server.ssrLoadModule(
+      "/components/DungeonViewport3D.tsx",
+    );
+    const previewAppearance = {
+      biome: "stone",
+      hue: 15,
+      saturation: 90,
+      rotation: 90,
+      variation: 30,
+      variant: 0,
+    };
+    const placementSnapshot = viewport.snapshotFeaturePlacement({
+      id: "wall-mounted-dart-launcher",
+      kind: "feature",
+      rotation: 90,
+      appearance: previewAppearance,
+    });
+    previewAppearance.hue = -120;
+    assert.deepEqual(
+      {
+        id: placementSnapshot.id,
+        kind: placementSnapshot.kind,
+        rotation: placementSnapshot.rotation,
+        hue: placementSnapshot.appearance.hue,
+        modelSource: placementSnapshot.modelSource,
+      },
+      {
+        id: "wall-mounted-dart-launcher",
+        kind: "feature",
+        rotation: 90,
+        hue: 15,
+        modelSource: "procedural",
+      },
+      "the drag must retain the exact preview identity even when palette state changes",
+    );
+    assert.equal(
+      viewport.snapshotFeaturePlacement({
+        id: "treasure",
+        kind: "feature",
+        rotation: 0,
+      }).modelSource,
+      "external",
+      "an exact downloaded model source should also be pinned in the descriptor",
+    );
+    assert.equal(viewport.normalizePlacementRotation(22), 15);
+    assert.equal(viewport.normalizePlacementRotation(359), 0);
+    assert.equal(viewport.normalizePlacementRotation(-15), 345);
+    const validIds = new Set([
+      ...catalog.FEATURE_DEFINITIONS.map((feature) => String(feature.id)),
+      "door",
+      "stairs-up",
+      "stairs-down",
+      "ladder",
+      "hole",
+      "portal",
+      "arch",
+      "dungeon-entrance",
+      "dungeon-exit",
+    ]);
+    const ids = models.exactRuntimeModelIds();
+    const assignedParts = new Map();
+    assert.ok(ids.length >= 35, "the conservative exact-match library should remain substantial");
+    assert.equal(new Set(ids).size, ids.length);
+    for (const id of ids) {
+      assert.ok(validIds.has(id), `${id} should be a real catalog object`);
+      assert.equal(
+        viewport.featureModelSource(id),
+        "external",
+        `${id} must use its exact model before both preview and placement`,
+      );
+      const spec = models.runtimeModelSpec(id);
+      assert.ok(spec.parts.length > 0, `${id} should resolve to at least one model part`);
+      assert.ok(["KayKit", "Quaternius", "OpenGameArt"].includes(spec.source));
+      assert.equal(spec.match, "exact");
+      assert.ok(spec.sourceAssetLabel.length > 3);
+      for (const part of spec.parts) {
+        assert.equal(
+          assignedParts.has(part.url),
+          false,
+          `${part.url} must not be reused by ${id} and ${assignedParts.get(part.url)}`,
+        );
+        assignedParts.set(part.url, id);
+        await access(new URL(`../public${part.url}`, import.meta.url));
+      }
+    }
+    for (const deliberatelyProcedural of [
+      "interrogation-table",
+      "severed-head",
+      "crystal-throne",
+      "falling-net",
+      "flesh-and-eye-column",
+      "brazier",
+    ]) {
+      assert.equal(
+        models.runtimeModelSpec(deliberatelyProcedural),
+        undefined,
+        `${deliberatelyProcedural} must not receive a generic external stand-in`,
+      );
+      assert.equal(
+        viewport.featureModelSource(deliberatelyProcedural),
+        "procedural",
+        `${deliberatelyProcedural} should keep its bespoke procedural renderer`,
+      );
+    }
+    const checkedInModelUrls = [];
+    for (const directory of [
+      "kaykit-dungeon",
+      "quaternius-fantasy-props",
+      "quaternius-modular-dungeon",
+      "opengameart-cc0",
+    ]) {
+      const files = await readdir(
+        new URL(`../public/assets/models/${directory}/`, import.meta.url),
+      );
+      for (const file of files) {
+        if (!/\.(gltf|obj)$/i.test(file)) continue;
+        checkedInModelUrls.push(`/assets/models/${directory}/${file}`);
+      }
+    }
+    assert.deepEqual(
+      [...assignedParts.keys()].sort(),
+      checkedInModelUrls.sort(),
+      "every checked-in model must have one exact catalog assignment",
+    );
+    await Promise.all([
+      access(new URL("../THIRD_PARTY_ASSETS.md", import.meta.url)),
+      access(new URL("../public/assets/models/kaykit-dungeon/LICENSE.txt", import.meta.url)),
+      access(new URL("../public/assets/models/quaternius-fantasy-props/LICENSE.txt", import.meta.url)),
+      access(new URL("../public/assets/models/quaternius-modular-dungeon/LICENSE.txt", import.meta.url)),
+      access(new URL("../public/assets/models/opengameart-cc0/LICENSE.txt", import.meta.url)),
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
 test("every procedural model satisfies the semantic quality contract", async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const server = await createServer({
@@ -365,8 +788,20 @@ test("every procedural model satisfies the semantic quality contract", async () 
       "/components/DungeonViewport3D.tsx",
     );
     const models = viewport.auditProceduralModelLibrary();
-    assert.equal(models.length, 281, "all 56 core and 225 expansion models should be audited");
+    assert.equal(models.length, 282, "all core, structure, connector, and expansion models should be audited");
     assert.equal(new Set(models.map((model) => model.id)).size, models.length);
+    const geometryGroups = Object.values(
+      Object.groupBy(models, (model) => model.geometrySignature),
+    );
+    const sharedGeometry = geometryGroups
+      .filter((group) => group.length > 1)
+      .map((group) => group.map((model) => model.id).sort())
+      .sort((left, right) => left.join().localeCompare(right.join()));
+    assert.deepEqual(
+      sharedGeometry,
+      [["gold-ingot-stack", "silver-ingot-stack"]],
+      "only an explicit color/material variation may share authored geometry",
+    );
     for (const model of models) {
       assert.ok(
         model.meshCount >= 3,
@@ -377,6 +812,61 @@ test("every procedural model satisfies the semantic quality contract", async () 
         `${model.id} should use at least two readable material colors`,
       );
       assert.ok(model.readableAs.length > 4, `${model.id} should declare its silhouette`);
+    }
+    const proceduralById = new Map(models.map((model) => [model.id, model]));
+
+    const catalog = await server.ssrLoadModule("/lib/editor-catalog.ts");
+    const assignments = viewport.auditFeatureModelAssignments();
+    const expectedIds = new Set([
+      ...catalog.FEATURE_DEFINITIONS.map((feature) => String(feature.id)),
+      "door",
+      "stairs-up",
+      "stairs-down",
+      "ladder",
+      "hole",
+      "portal",
+      "arch",
+      "dungeon-entrance",
+      "dungeon-exit",
+    ]);
+    assert.equal(
+      new Set(catalog.FEATURE_DEFINITIONS.map((feature) => String(feature.id))).size,
+      catalog.FEATURE_DEFINITIONS.length,
+      "palette feature IDs must be unique",
+    );
+    assert.deepEqual(
+      new Set(assignments.map((assignment) => assignment.id)),
+      expectedIds,
+      "every palette name must resolve to exactly one audited model assignment",
+    );
+    const assignmentById = new Map(
+      assignments.map((assignment) => [assignment.id, assignment]),
+    );
+    const ignoredWords = new Set(["and", "the", "with", "from", "raised", "new"]);
+    for (const feature of catalog.FEATURE_DEFINITIONS) {
+      const assignment = assignmentById.get(String(feature.id));
+      assert.ok(assignment, `${feature.label} should have a renderer assignment`);
+      const labelWords = feature.label
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((word) => word.length > 2 && !ignoredWords.has(word));
+      const identity = `${assignment.modelName} ${assignment.readableAs} ${assignment.archetype}`.toLowerCase();
+      assert.ok(
+        labelWords.some((word) => identity.includes(word)),
+        `${feature.label} should name the model assigned to it (${assignment.modelName})`,
+      );
+      if (feature.collection === "expansion") {
+        assert.equal(assignment.category, feature.category);
+      }
+      if (feature.category === "traps" && feature.collection === "expansion") {
+        const procedural = proceduralById.get(String(feature.id));
+        assert.ok(procedural, `${feature.label} should have a procedural trap model`);
+        assert.ok(
+          procedural.requiredParts.length >= 2 &&
+            procedural.requiredParts.every((part) => !part.startsWith("expansion-")),
+          `${feature.label} must declare object-specific modeled parts instead of generic expansion geometry`,
+        );
+      }
     }
 
     const tiles = Array.from({ length: 9 }, () => ({

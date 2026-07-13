@@ -3,6 +3,7 @@ import type {
   AdditionalLightFeatureId,
   ExpansionSurfaceStyleId,
 } from "@/lib/asset-expansion";
+import { rotatedFootprint } from "@/lib/model-catalog";
 
 export type BiomeId =
   | "stone"
@@ -44,6 +45,7 @@ export type FeatureId =
   | "altar"
   | "crystal"
   | "brazier"
+  | "ritual-brazier"
   | "fountain"
   | "treasure"
   | "pillar"
@@ -133,6 +135,7 @@ export interface TileFeatureConfig {
   rotation?: number;
   variation: number;
   variant: number;
+  modelSource?: "external" | "procedural";
 }
 
 export interface Tile {
@@ -211,6 +214,264 @@ export interface RoomTemplate {
   width: number;
   height: number;
   shape: "rect" | "round" | "cross";
+}
+
+export type FeaturePlacementLayer = "feature" | "light";
+
+export function featurePlacementIndices(
+  floor: DungeonFloor,
+  anchorIndex: number,
+  featureId: string,
+  rotation = 0,
+): number[] | null {
+  if (anchorIndex < 0 || anchorIndex >= floor.tiles.length) return null;
+  const footprint = rotatedFootprint(featureId, rotation);
+  const anchorX = anchorIndex % floor.width;
+  const anchorY = Math.floor(anchorIndex / floor.width);
+  const startX = anchorX - Math.floor((footprint.width - 1) / 2);
+  const startY = anchorY - Math.floor((footprint.height - 1) / 2);
+  const indices: number[] = [];
+  for (let y = 0; y < footprint.height; y += 1) {
+    for (let x = 0; x < footprint.width; x += 1) {
+      const mapX = startX + x;
+      const mapY = startY + y;
+      if (mapX < 0 || mapY < 0 || mapX >= floor.width || mapY >= floor.height) {
+        return null;
+      }
+      indices.push(mapY * floor.width + mapX);
+    }
+  }
+  return indices;
+}
+
+export function featurePlacementIsValid(
+  floor: DungeonFloor,
+  anchorIndex: number,
+  featureId: string,
+  rotation: number,
+  layer: FeaturePlacementLayer,
+): boolean {
+  const indices = featurePlacementIndices(floor, anchorIndex, featureId, rotation);
+  if (!indices?.length) return false;
+  const anchorTile = floor.tiles[anchorIndex];
+  if (!anchorTile || anchorTile.kind !== "floor") return false;
+  return indices.every((index) => {
+    const tile = floor.tiles[index];
+    if (!tile || tile.kind !== "floor" || tile.elevation !== anchorTile.elevation) return false;
+    return layer === "feature"
+      ? tile.feature === undefined && tile.featureAnchor === undefined
+      : tile.lightFixture === undefined && tile.lightAnchor === undefined;
+  });
+}
+
+const CONNECTOR_FEATURE_IDS = new Set<string>([
+  "stairs-up",
+  "stairs-down",
+  "ladder",
+  "hole",
+  "portal",
+  "arch",
+]);
+
+function tileContainsConnector(floor: DungeonFloor, index: number) {
+  const tile = floor.tiles[index];
+  if (!tile) return false;
+  const anchor = tile.featureAnchor ?? index;
+  const feature = floor.tiles[anchor]?.feature;
+  return feature !== undefined && CONNECTOR_FEATURE_IDS.has(feature);
+}
+
+export function connectorPlacementIsValid(
+  floor: DungeonFloor,
+  anchorIndex: number,
+  featureId: ConnectorKind,
+  requireAnchorFloor = true,
+  rotation = 0,
+  allowConnectorReplacement = true,
+): boolean {
+  const indices = featurePlacementIndices(floor, anchorIndex, featureId, rotation);
+  if (!indices?.length) return false;
+  const anchorTile = floor.tiles[anchorIndex];
+  if (!anchorTile || (requireAnchorFloor && anchorTile.kind !== "floor")) return false;
+  return indices.every((index) => {
+    const tile = floor.tiles[index];
+    if (!tile || (tile.kind !== "floor" && tile.kind !== "void")) return false;
+    return (
+      (tile.feature === undefined && tile.featureAnchor === undefined) ||
+      (allowConnectorReplacement && tileContainsConnector(floor, index))
+    );
+  });
+}
+
+export function prepareConnectorFootprint(
+  floor: DungeonFloor,
+  anchorIndex: number,
+  featureId: ConnectorKind,
+  requireAnchorFloor = true,
+  rotation = 0,
+  allowConnectorReplacement = true,
+): DungeonFloor | null {
+  if (
+    !connectorPlacementIsValid(
+      floor,
+      anchorIndex,
+      featureId,
+      requireAnchorFloor,
+      rotation,
+      allowConnectorReplacement,
+    )
+  ) {
+    return null;
+  }
+  const footprintIndices =
+    featurePlacementIndices(floor, anchorIndex, featureId, rotation) ?? [];
+  const footprint = new Set(footprintIndices);
+  const anchorTile = floor.tiles[anchorIndex];
+  const elevation = anchorTile?.kind === "floor" ? anchorTile.elevation : 0;
+  const cleared = clearFeatureFootprints(floor, footprintIndices, "feature");
+  return {
+    ...cleared,
+    tiles: cleared.tiles.map((tile, index) =>
+      footprint.has(index)
+        ? {
+            ...tile,
+            kind: "floor",
+            elevation,
+            connected: true,
+            liquid: undefined,
+            feature: undefined,
+            featureConfig: undefined,
+            featureAnchor: undefined,
+            door: undefined,
+          }
+        : tile,
+    ),
+  };
+}
+
+export function placeFeatureFootprint(
+  floor: DungeonFloor,
+  anchorIndex: number,
+  featureId: string,
+  rotation: number,
+  layer: FeaturePlacementLayer,
+  patch: Partial<Tile>,
+): DungeonFloor | null {
+  const patchFeatureId =
+    layer === "feature" ? patch.feature : patch.lightFixture;
+  if (patchFeatureId !== featureId) {
+    return null;
+  }
+  if (!featurePlacementIsValid(floor, anchorIndex, featureId, rotation, layer)) {
+    return null;
+  }
+  const indices = new Set(
+    featurePlacementIndices(floor, anchorIndex, featureId, rotation) ?? [],
+  );
+  return {
+    ...floor,
+    tiles: floor.tiles.map((tile, index) => {
+      if (!indices.has(index)) return tile;
+      if (layer === "feature") {
+        return index === anchorIndex
+          ? { ...tile, ...patch, featureAnchor: anchorIndex }
+          : { ...tile, featureAnchor: anchorIndex };
+      }
+      return index === anchorIndex
+        ? { ...tile, ...patch, lightAnchor: anchorIndex }
+        : { ...tile, lightAnchor: anchorIndex };
+    }),
+  };
+}
+
+export function clearFeatureFootprints(
+  floor: DungeonFloor,
+  touchedIndices: readonly number[],
+  layer: FeaturePlacementLayer,
+): DungeonFloor {
+  const anchors = new Set<number>();
+  for (const index of touchedIndices) {
+    const tile = floor.tiles[index];
+    if (!tile) continue;
+    const marker = layer === "feature" ? tile.featureAnchor : tile.lightAnchor;
+    if (marker !== undefined) anchors.add(marker);
+    else if (layer === "feature" ? tile.feature !== undefined : tile.lightFixture !== undefined) {
+      anchors.add(index);
+    }
+  }
+  if (!anchors.size) return floor;
+  return {
+    ...floor,
+    tiles: floor.tiles.map((tile, index) => {
+      const marker = layer === "feature" ? tile.featureAnchor : tile.lightAnchor;
+      if (!anchors.has(index) && (marker === undefined || !anchors.has(marker))) return tile;
+      if (layer === "feature") {
+        return {
+          ...tile,
+          feature: undefined,
+          featureConfig: undefined,
+          featureAnchor: undefined,
+          door: undefined,
+        };
+      }
+      return {
+        ...tile,
+        lightFixture: undefined,
+        lightFeatureConfig: undefined,
+        lightAnchor: undefined,
+        light: undefined,
+      };
+    }),
+  };
+}
+
+export function moveFeatureFootprint(
+  floor: DungeonFloor,
+  sourceAnchorIndex: number,
+  targetAnchorIndex: number,
+  layer: FeaturePlacementLayer,
+  rotation?: number,
+): DungeonFloor | null {
+  const source = floor.tiles[sourceAnchorIndex];
+  if (!source) return null;
+  const featureId =
+    layer === "feature" ? source.feature : source.lightFixture;
+  if (!featureId) return null;
+  const existingAppearance =
+    layer === "feature" ? source.featureConfig : source.lightFeatureConfig;
+  const nextRotation = rotation ?? existingAppearance?.rotation ?? 0;
+  const appearance: TileFeatureConfig = {
+    biome: existingAppearance?.biome ?? source.biome,
+    hue: existingAppearance?.hue ?? 0,
+    saturation: existingAppearance?.saturation ?? 100,
+    rotation: nextRotation,
+    variation: existingAppearance?.variation ?? 20,
+    variant: existingAppearance?.variant ?? 0,
+    modelSource: existingAppearance?.modelSource,
+  };
+  const cleared = clearFeatureFootprints(
+    floor,
+    [sourceAnchorIndex],
+    layer,
+  );
+  return placeFeatureFootprint(
+    cleared,
+    targetAnchorIndex,
+    String(featureId),
+    nextRotation,
+    layer,
+    layer === "feature"
+      ? {
+          feature: featureId as NonNullable<Tile["feature"]>,
+          featureConfig: appearance,
+          door: source.door,
+        }
+      : {
+          lightFixture: featureId as LightFeature,
+          lightFeatureConfig: appearance,
+          light: source.light,
+        },
+  );
 }
 
 interface DungeonTemplateRoom {
@@ -428,7 +689,7 @@ function generatedSurfaceStyle(
 const ROOM_FEATURES: FeatureId[] = [
   "altar",
   "crystal",
-  "brazier",
+  "ritual-brazier",
   "fountain",
   "treasure",
   "pillar",
@@ -998,7 +1259,7 @@ function addRoomFeatures(
     const preferred = room.biome === "crystal"
       ? "crystal"
       : room.biome === "lava"
-        ? "brazier"
+        ? "ritual-brazier"
         : room.biome === "swamp"
           ? "fountain"
           : pick(ROOM_FEATURES, random);

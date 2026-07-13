@@ -54,6 +54,9 @@ import {
   DungeonViewport3D,
   type DungeonViewMode,
   type HoveredTile,
+  type ViewportMoveTarget,
+  type ViewportPaintContext,
+  type ViewportPlacementDescriptor,
   type ViewportTool,
   type WallVisibility,
 } from "@/components/DungeonViewport3D";
@@ -65,9 +68,15 @@ import {
   ROOM_TEMPLATES,
   createBlankDungeon,
   createTemplateDungeon,
+  clearFeatureFootprints,
+  connectorPlacementIsValid,
   deleteDungeonLevel,
+  featurePlacementIsValid,
   generateDungeon,
+  moveFeatureFootprint,
   paintTiles,
+  placeFeatureFootprint,
+  prepareConnectorFootprint,
   stampRoom,
   tileIndex,
 } from "@/lib/dungeon";
@@ -95,6 +104,7 @@ import {
   type FeatureCategoryId,
 } from "@/lib/editor-catalog";
 import { EXPANSION_LIGHT_ASSETS } from "@/lib/asset-expansion";
+import { placementVariant, rotatedFootprint } from "@/lib/model-catalog";
 
 type ToolGroupId =
   | "navigate"
@@ -359,7 +369,7 @@ const TOOL_GROUPS: Array<{
         label: "Select",
         icon: MousePointer2,
         shortcut: "V",
-        hint: "Select an existing door, connector, entrance, or exit.",
+        hint: "Drag an existing door, connector, entrance, or exit to move it.",
       },
       {
         id: "erase-structures",
@@ -380,14 +390,14 @@ const TOOL_GROUPS: Array<{
         label: "Feature",
         icon: Sparkles,
         shortcut: "P",
-        hint: "Preview a prop, then release to place it on one tile.",
+        hint: "Preview a grid-snapped prop, then release to place its full footprint.",
       },
       {
         id: "select-feature",
         label: "Select",
         icon: MousePointer2,
         shortcut: "V",
-        hint: "Select an existing feature or light and edit its appearance.",
+        hint: "Drag an existing feature or light to move it, or click to edit it.",
       },
       {
         id: "erase-features",
@@ -580,6 +590,8 @@ function clearProjectIndices(
     featureConfig: undefined,
     lightFixture: undefined,
     lightFeatureConfig: undefined,
+    featureAnchor: undefined,
+    lightAnchor: undefined,
     light: undefined,
     liquid: undefined,
     door: undefined,
@@ -588,13 +600,40 @@ function clearProjectIndices(
 ): ProjectState {
   const source = project.floors[sourceFloorIndex];
   const selected = new Set(indices);
+  const clearFeatures = Object.prototype.hasOwnProperty.call(sourcePatch, "feature");
+  const clearLights = Object.prototype.hasOwnProperty.call(sourcePatch, "lightFixture");
+  const featureAnchors = new Set<number>();
+  const lightAnchors = new Set<number>();
+  for (const index of selected) {
+    const tile = source.tiles[index];
+    if (clearFeatures && tile?.featureAnchor !== undefined) {
+      featureAnchors.add(tile.featureAnchor);
+    }
+    if (clearLights && tile?.lightAnchor !== undefined) {
+      lightAnchors.add(tile.lightAnchor);
+    }
+  }
+  source.tiles.forEach((tile, index) => {
+    if (
+      (clearFeatures && tile.featureAnchor !== undefined && featureAnchors.has(tile.featureAnchor)) ||
+      (clearLights && tile.lightAnchor !== undefined && lightAnchors.has(tile.lightAnchor))
+    ) {
+      selected.add(index);
+    }
+  });
+  const selectedIndices = [...selected];
+  const normalizedPatch: Partial<Tile> = {
+    ...sourcePatch,
+    ...(clearFeatures ? { featureAnchor: undefined } : {}),
+    ...(clearLights ? { lightAnchor: undefined } : {}),
+  };
   const removedLinks = source.connectors.filter((connector) =>
     selected.has(tileIndex(connector.x, connector.y, source.width)),
   );
   const floors = project.floors.map((floor, indexOfFloor) => {
     if (indexOfFloor === sourceFloorIndex) {
       return reconcileFloor({
-        ...paintTiles(floor, indices, sourcePatch),
+        ...paintTiles(floor, selectedIndices, normalizedPatch),
         connectors: floor.connectors.filter(
           (connector) =>
             !selected.has(tileIndex(connector.x, connector.y, floor.width)),
@@ -616,10 +655,7 @@ function clearProjectIndices(
       tileIndex(connector.x, connector.y, floor.width),
     );
     return reconcileFloor({
-      ...paintTiles(floor, reciprocalIndices, {
-        feature: undefined,
-        door: undefined,
-      }),
+      ...clearFeatureFootprints(floor, reciprocalIndices, "feature"),
       connectors: floor.connectors.filter(
         (connector) => !reciprocalLinks.some((removed) => removed.id === connector.id),
       ),
@@ -817,10 +853,23 @@ function validateProjectFile(value: unknown): value is {
           typeof appearance.variation === "number" &&
           appearance.variation >= 0 &&
           appearance.variation <= 100 &&
-          Number.isInteger(appearance.variant));
+          Number.isInteger(appearance.variant) &&
+          (appearance.modelSource === undefined ||
+            appearance.modelSource === "external" ||
+            appearance.modelSource === "procedural"));
       const featureConfigValid =
         validAppearance(tile.featureConfig) &&
         validAppearance(tile.lightFeatureConfig);
+      const featureAnchorValid =
+        tile.featureAnchor === undefined ||
+        (Number.isInteger(tile.featureAnchor) &&
+          (tile.featureAnchor as number) >= 0 &&
+          (tile.featureAnchor as number) < floor.tiles.length);
+      const lightAnchorValid =
+        tile.lightAnchor === undefined ||
+        (Number.isInteger(tile.lightAnchor) &&
+          (tile.lightAnchor as number) >= 0 &&
+          (tile.lightAnchor as number) < floor.tiles.length);
       if (liquidValid && isRecord(tile.liquid)) {
         liquidStyles.add(
           [
@@ -848,7 +897,9 @@ function validateProjectFile(value: unknown): value is {
         lightValid &&
         liquidValid &&
         doorValid &&
-        featureConfigValid
+        featureConfigValid &&
+        featureAnchorValid &&
+        lightAnchorValid
       );
     });
     const connectorsValid = floor.connectors.every(
@@ -1280,26 +1331,32 @@ export default function Home() {
     (next: Set<number>) => {
       let filtered = next;
       if (tool === "select-feature") {
-        filtered = new Set(
-          [...next].filter((index) => {
-            const tile = currentFloor.tiles[index];
-            return Boolean(
-              tile?.lightFixture ||
-                (tile?.feature && FEATURE_OBJECT_IDS.has(tile.feature as FeatureId)),
-            );
-          }),
-        );
+        filtered = new Set<number>();
+        for (const index of next) {
+          const tile = currentFloor.tiles[index];
+          const featureAnchor = tile?.featureAnchor ?? index;
+          const lightAnchor = tile?.lightAnchor ?? index;
+          const feature = currentFloor.tiles[featureAnchor]?.feature;
+          if (feature && FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
+            filtered.add(featureAnchor);
+          }
+          if (currentFloor.tiles[lightAnchor]?.lightFixture) {
+            filtered.add(lightAnchor);
+          }
+        }
       } else if (tool === "select-structure") {
-        filtered = new Set(
-          [...next].filter((index) => {
-            const feature = currentFloor.tiles[index]?.feature;
-            return Boolean(
-              feature === "door" ||
-                DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
-                CONNECTOR_OPTIONS.some((option) => option.id === feature),
-            );
-          }),
-        );
+        filtered = new Set<number>();
+        for (const index of next) {
+          const anchor = currentFloor.tiles[index]?.featureAnchor ?? index;
+          const feature = currentFloor.tiles[anchor]?.feature;
+          if (
+            feature === "door" ||
+            DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
+            CONNECTOR_OPTIONS.some((option) => option.id === feature)
+          ) {
+            filtered.add(anchor);
+          }
+        }
       } else if (tool === "select-terrain") {
         filtered = new Set(
           [...next].filter((index) => currentFloor.tiles[index]?.kind !== "void"),
@@ -1318,6 +1375,65 @@ export default function Home() {
       return filtered;
     },
     [announce, currentFloor, tool, updateSelection],
+  );
+
+  const resolveMoveTarget = useCallback(
+    (index: number): ViewportMoveTarget | null => {
+      if (tool !== "select-feature" && tool !== "select-structure") return null;
+      const touched = currentFloor.tiles[index];
+      if (!touched) return null;
+      const buildTarget = (
+        anchorIndex: number,
+        layer: "feature" | "light",
+      ): ViewportMoveTarget | null => {
+        const anchor = currentFloor.tiles[anchorIndex];
+        if (!anchor) return null;
+        const id = layer === "feature" ? anchor.feature : anchor.lightFixture;
+        if (!id) return null;
+        const appearance =
+          layer === "feature" ? anchor.featureConfig : anchor.lightFeatureConfig;
+        return {
+          anchorIndex,
+          layer,
+          id: String(id),
+          kind: layer,
+          rotation: appearance?.rotation ?? 0,
+          appearance: appearance
+            ? { ...appearance }
+            : {
+                biome: anchor.biome,
+                hue: 0,
+                saturation: 100,
+                rotation: 0,
+                variation: 20,
+                variant: placementVariant(String(id), anchorIndex),
+              },
+        };
+      };
+      if (tool === "select-feature") {
+        const featureAnchor = touched.featureAnchor ?? index;
+        const feature = currentFloor.tiles[featureAnchor]?.feature;
+        if (feature && FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
+          return buildTarget(featureAnchor, "feature");
+        }
+        const lightAnchor = touched.lightAnchor ?? index;
+        if (currentFloor.tiles[lightAnchor]?.lightFixture) {
+          return buildTarget(lightAnchor, "light");
+        }
+        return null;
+      }
+      const anchorIndex = touched.featureAnchor ?? index;
+      const feature = currentFloor.tiles[anchorIndex]?.feature;
+      if (
+        feature === "door" ||
+        DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
+        CONNECTOR_OPTIONS.some((option) => option.id === feature)
+      ) {
+        return buildTarget(anchorIndex, "feature");
+      }
+      return null;
+    },
+    [currentFloor, tool],
   );
 
   const commitProject = useCallback(
@@ -1438,7 +1554,12 @@ export default function Home() {
   );
 
   const placeConnector = useCallback(
-    (index: number) => {
+    (
+      index: number,
+      placementKind: ConnectorKind,
+      placementRotation: number,
+      modelSource?: TileFeatureConfig["modelSource"],
+    ) => {
       if (floors.length < 2) {
         setInspectorMode("levels");
         setInspectorOpen(true);
@@ -1459,6 +1580,32 @@ export default function Home() {
             ? safeFloorIndex + 1
             : safeFloorIndex - 1;
       }
+      const targetFloor = floors[targetIndex];
+      const targetAnchor = targetFloor
+        ? tileIndex(x, y, targetFloor.width)
+        : -1;
+      if (
+        !targetFloor ||
+        !connectorPlacementIsValid(
+          sourceFloor,
+          index,
+          placementKind,
+          true,
+          placementRotation,
+        ) ||
+        !connectorPlacementIsValid(
+          targetFloor,
+          targetAnchor,
+          reciprocalConnector(placementKind),
+          false,
+          placementRotation,
+        )
+      ) {
+        announce(
+          "That connector cannot fit here. Start on a floor tile and avoid liquids or non-connector objects on either level.",
+        );
+        return;
+      }
       commitProject(
         (current) => {
           const oldTargetIds = new Set(
@@ -1476,10 +1623,10 @@ export default function Home() {
                 oldTargetIds.has(floor.id)
               ) {
                 next = {
-                  ...paintTiles(
+                  ...clearFeatureFootprints(
                     floor,
                     [tileIndex(x, y, floor.width)],
-                    { feature: undefined, door: undefined },
+                    "feature",
                   ),
                   connectors: floor.connectors.filter(
                     (connector) => connector.x !== x || connector.y !== y,
@@ -1494,8 +1641,8 @@ export default function Home() {
               }
               const feature =
                 indexOfFloor === safeFloorIndex
-                  ? connectorKind
-                  : reciprocalConnector(connectorKind);
+                  ? placementKind
+                  : reciprocalConnector(placementKind);
               const targetFloor =
                 indexOfFloor === safeFloorIndex
                   ? current.floors[targetIndex]
@@ -1507,16 +1654,37 @@ export default function Home() {
                 kind: feature,
                 targetFloorId: targetFloor?.id,
               };
-              const carved = paintTiles(
+              const anchorIndex = tileIndex(x, y, next.width);
+              const prepared = prepareConnectorFootprint(
                 next,
-                [tileIndex(x, y, next.width)],
+                anchorIndex,
+                feature,
+                indexOfFloor === safeFloorIndex,
+                placementRotation,
+              );
+              if (!prepared) return next;
+              const carved = placeFeatureFootprint(
+                prepared,
+                anchorIndex,
+                feature,
+                placementRotation,
+                "feature",
                 {
                   kind: "floor",
                   feature,
+                  featureConfig: {
+                    biome: prepared.tiles[anchorIndex]?.biome ?? "dungeon",
+                    hue: 0,
+                    saturation: 100,
+                    rotation: placementRotation,
+                    variation: 20,
+                    variant: placementVariant(feature, anchorIndex),
+                    modelSource,
+                  },
                   door: undefined,
                   liquid: undefined,
                 },
-              );
+              ) ?? next;
               return {
                 ...carved,
                 connectors: [
@@ -1530,17 +1698,213 @@ export default function Home() {
           };
         },
         "Place " +
-          (CONNECTOR_OPTIONS.find((option) => option.id === connectorKind)
+          (CONNECTOR_OPTIONS.find((option) => option.id === placementKind)
             ?.label || "connector"),
       );
     },
     [
       commitProject,
       announce,
-      connectorKind,
       effectiveConnectorTarget,
       floors,
       safeFloorIndex,
+    ],
+  );
+
+  const movePlacement = useCallback(
+    (
+      sourceAnchorIndex: number,
+      targetAnchorIndex: number,
+      placement: ViewportPlacementDescriptor,
+    ) => {
+      const current = projectRef.current;
+      const sourceFloor = current.floors[safeFloorIndex];
+      const sourceTile = sourceFloor?.tiles[sourceAnchorIndex];
+      if (!sourceFloor || !sourceTile) return;
+      const connectorKind = CONNECTOR_OPTIONS.some(
+        (option) => option.id === placement.id,
+      )
+        ? (placement.id as ConnectorKind)
+        : undefined;
+      const oldX = sourceAnchorIndex % sourceFloor.width;
+      const oldY = Math.floor(sourceAnchorIndex / sourceFloor.width);
+      const sourceConnector = connectorKind
+        ? sourceFloor.connectors.find(
+            (connector) =>
+              connector.x === oldX &&
+              connector.y === oldY &&
+              connector.kind === connectorKind,
+          )
+        : undefined;
+
+      if (connectorKind && sourceConnector?.targetFloorId) {
+        const targetFloorPosition = current.floors.findIndex(
+          (floor) => floor.id === sourceConnector.targetFloorId,
+        );
+        const pairedFloor = current.floors[targetFloorPosition];
+        const pairedKind = reciprocalConnector(connectorKind);
+        const pairedConnector = pairedFloor?.connectors.find(
+          (connector) =>
+            connector.x === oldX &&
+            connector.y === oldY &&
+            connector.kind === pairedKind &&
+            connector.targetFloorId === sourceFloor.id,
+        );
+        if (!pairedFloor || !pairedConnector) {
+          announce("This linked connector is incomplete and cannot be moved safely");
+          return;
+        }
+        const newX = targetAnchorIndex % sourceFloor.width;
+        const newY = Math.floor(targetAnchorIndex / sourceFloor.width);
+        const pairedTargetAnchor = tileIndex(newX, newY, pairedFloor.width);
+        const clearedSource = clearFeatureFootprints(
+          sourceFloor,
+          [sourceAnchorIndex],
+          "feature",
+        );
+        const pairedSourceAnchor = tileIndex(oldX, oldY, pairedFloor.width);
+        const clearedPair = clearFeatureFootprints(
+          pairedFloor,
+          [pairedSourceAnchor],
+          "feature",
+        );
+        const preparedSource = prepareConnectorFootprint(
+          clearedSource,
+          targetAnchorIndex,
+          connectorKind,
+          true,
+          placement.rotation,
+          false,
+        );
+        const preparedPair = prepareConnectorFootprint(
+          clearedPair,
+          pairedTargetAnchor,
+          pairedKind,
+          false,
+          placement.rotation,
+          false,
+        );
+        if (!preparedSource || !preparedPair) {
+          announce(
+            "That linked connector cannot fit there on both dungeon levels",
+          );
+          return;
+        }
+        const connectorAppearance = (
+          tile: Tile | undefined,
+          id: ConnectorKind,
+          anchorIndex: number,
+        ): TileFeatureConfig => ({
+          biome: tile?.featureConfig?.biome ?? tile?.biome ?? "stone",
+          hue: tile?.featureConfig?.hue ?? 0,
+          saturation: tile?.featureConfig?.saturation ?? 100,
+          rotation: placement.rotation,
+          variation: tile?.featureConfig?.variation ?? 20,
+          variant:
+            tile?.featureConfig?.variant ?? placementVariant(id, anchorIndex),
+          modelSource: tile?.featureConfig?.modelSource,
+        });
+        const movedSource = placeFeatureFootprint(
+          preparedSource,
+          targetAnchorIndex,
+          connectorKind,
+          placement.rotation,
+          "feature",
+          {
+            kind: "floor",
+            feature: connectorKind,
+            featureConfig: connectorAppearance(
+              sourceTile,
+              connectorKind,
+              targetAnchorIndex,
+            ),
+            door: undefined,
+            liquid: undefined,
+          },
+        );
+        const pairedSourceTile = pairedFloor.tiles[pairedSourceAnchor];
+        const movedPair = placeFeatureFootprint(
+          preparedPair,
+          pairedTargetAnchor,
+          pairedKind,
+          placement.rotation,
+          "feature",
+          {
+            kind: "floor",
+            feature: pairedKind,
+            featureConfig: connectorAppearance(
+              pairedSourceTile,
+              pairedKind,
+              pairedTargetAnchor,
+            ),
+            door: undefined,
+            liquid: undefined,
+          },
+        );
+        if (!movedSource || !movedPair) {
+          announce("The linked connector move could not be completed safely");
+          return;
+        }
+        const sourceWithLink: DungeonFloor = {
+          ...movedSource,
+          connectors: movedSource.connectors.map((connector) =>
+            connector.id === sourceConnector.id
+              ? { ...connector, x: newX, y: newY }
+              : connector,
+          ),
+        };
+        const pairWithLink: DungeonFloor = {
+          ...movedPair,
+          connectors: movedPair.connectors.map((connector) =>
+            connector.id === pairedConnector.id
+              ? { ...connector, x: newX, y: newY }
+              : connector,
+          ),
+        };
+        commitProject(
+          (project) => ({
+            ...project,
+            floors: project.floors.map((floor, index) =>
+              index === safeFloorIndex
+                ? sourceWithLink
+                : index === targetFloorPosition
+                  ? pairWithLink
+                  : floor,
+            ),
+          }),
+          "Move " +
+            (CONNECTOR_OPTIONS.find((option) => option.id === connectorKind)
+              ?.label ?? "connector"),
+        );
+        updateSelection(new Set([targetAnchorIndex]), sourceWithLink);
+        return;
+      }
+
+      const moved = moveFeatureFootprint(
+        sourceFloor,
+        sourceAnchorIndex,
+        targetAnchorIndex,
+        placement.kind,
+        placement.rotation,
+      );
+      if (!moved) {
+        announce(
+          "That object cannot fit there. Choose clear, level floor tiles within the grid.",
+        );
+        return;
+      }
+      commitCurrentFloor(
+        () => moved,
+        "Move " + placement.id,
+      );
+      updateSelection(new Set([targetAnchorIndex]), moved);
+    },
+    [
+      announce,
+      commitCurrentFloor,
+      commitProject,
+      safeFloorIndex,
+      updateSelection,
     ],
   );
 
@@ -1593,8 +1957,9 @@ export default function Home() {
   );
 
   const handlePaint = useCallback(
-    (rawIndices: number[], context?: { anchorIndex: number }) => {
+    (rawIndices: number[], context?: ViewportPaintContext) => {
       if (!rawIndices.length) return;
+      const placement = context?.placement;
       if (tool === "room") {
         const index = rawIndices[0];
         placeRoom(
@@ -1605,7 +1970,17 @@ export default function Home() {
         return;
       }
       if (tool === "connector") {
-        placeConnector(rawIndices[0]);
+        const placementKind = CONNECTOR_OPTIONS.some(
+          (option) => option.id === placement?.id,
+        )
+          ? (placement?.id as ConnectorKind)
+          : connectorKind;
+        placeConnector(
+          rawIndices[0],
+          placementKind,
+          placement?.rotation ?? featureRotation,
+          placement?.modelSource,
+        );
         return;
       }
       const existingSurfaceTools: ViewportTool[] = [
@@ -1634,32 +2009,33 @@ export default function Home() {
         return;
       }
       if (tool === "erase-lighting") {
+        const lightIndices = indices.filter((index) => {
+          const tile = currentFloor.tiles[index];
+          return tile?.lightFixture !== undefined || tile?.lightAnchor !== undefined;
+        });
+        if (!lightIndices.length) {
+          announce("No removable lights in this stroke");
+          return;
+        }
         commitCurrentFloor(
-          (floor) =>
-            paintTiles(floor, indices, {
-              lightFixture: undefined,
-              light: undefined,
-              lightFeatureConfig: undefined,
-            }),
+          (floor) => clearFeatureFootprints(floor, lightIndices, "light"),
           "Remove lights",
           "erase-lights",
         );
         return;
       }
       if (tool === "erase-features") {
-        const featureIndices = indices.filter((index) =>
-          FEATURES.some((feature) => feature.id === currentFloor.tiles[index]?.feature),
-        );
+        const featureIndices = indices.filter((index) => {
+          const tile = currentFloor.tiles[index];
+          if (tile?.featureAnchor !== undefined) return true;
+          return FEATURES.some((feature) => feature.id === tile?.feature);
+        });
         if (!featureIndices.length) {
           announce("No removable features in this stroke");
           return;
         }
         commitCurrentFloor(
-          (floor) =>
-            paintTiles(floor, featureIndices, {
-              feature: undefined,
-              featureConfig: undefined,
-            }),
+          (floor) => clearFeatureFootprints(floor, featureIndices, "feature"),
           "Remove features",
           "erase-features",
         );
@@ -1667,7 +2043,9 @@ export default function Home() {
       }
       if (tool === "erase-structures") {
         const structureIndices = indices.filter((index) => {
-          const feature = currentFloor.tiles[index]?.feature;
+          const tile = currentFloor.tiles[index];
+          const anchorIndex = tile?.featureAnchor ?? index;
+          const feature = currentFloor.tiles[anchorIndex]?.feature;
           return (
             feature === "door" ||
             DUNGEON_STRUCTURE_IDS.has(feature as FeatureId) ||
@@ -1682,6 +2060,8 @@ export default function Home() {
           (current) =>
             clearProjectIndices(current, safeFloorIndex, structureIndices, {
               feature: undefined,
+              featureConfig: undefined,
+              featureAnchor: undefined,
               door: undefined,
             }),
           "Remove structures",
@@ -1825,9 +2205,19 @@ export default function Home() {
         patch = { elevation: paintElevation };
         label = "Set elevation";
       } else if (tool === "door") {
+        const appearance: TileFeatureConfig = {
+          biome: placement?.appearance?.biome ?? featureBiome,
+          hue: placement?.appearance?.hue ?? featureHue,
+          saturation: placement?.appearance?.saturation ?? featureSaturation,
+          rotation: placement?.rotation ?? featureRotation,
+          variation: placement?.appearance?.variation ?? featureVariation,
+          variant: placement?.appearance?.variant ?? 0,
+          modelSource: placement?.modelSource,
+        };
         patch = {
           kind: "floor",
           feature: "door",
+          featureConfig: appearance,
           door: {
             style: doorStyle,
             state: doorState,
@@ -1837,36 +2227,53 @@ export default function Home() {
         };
         label = "Place door";
       } else if (tool === "dungeon-entrance" || tool === "dungeon-exit") {
+        const entranceId =
+          placement?.id === "dungeon-entrance" || placement?.id === "dungeon-exit"
+            ? placement.id
+            : tool;
         patch = {
           kind: "floor",
-          feature: tool,
+          feature: entranceId,
           featureConfig: {
-            biome: featureBiome,
-            hue: featureHue,
-            saturation: featureSaturation,
-            rotation: featureRotation,
-            variation: featureVariation,
-            variant: Math.floor(Math.random() * 1_000_000),
+            biome: placement?.appearance?.biome ?? featureBiome,
+            hue: placement?.appearance?.hue ?? featureHue,
+            saturation: placement?.appearance?.saturation ?? featureSaturation,
+            rotation: placement?.rotation ?? featureRotation,
+            variation: placement?.appearance?.variation ?? featureVariation,
+            variant: placement?.appearance?.variant ?? 0,
+            modelSource: placement?.modelSource,
           },
           door: undefined,
           liquid: undefined,
         };
-        label = tool === "dungeon-entrance" ? "Place dungeon entrance" : "Place dungeon exit";
+        label = entranceId === "dungeon-entrance" ? "Place dungeon entrance" : "Place dungeon exit";
       } else if (tool === "feature") {
+        const placementDefinition = placement
+          ? FEATURE_DEFINITIONS.find(
+              (feature) =>
+                String(feature.id) === placement.id &&
+                (feature.kind === "light" ? "light" : "feature") === placement.kind,
+            )
+          : selectedFeatureDefinition;
+        if (!placementDefinition) {
+          announce("The placement preview no longer matches a palette object. Select the object again.");
+          return;
+        }
         const appearance: TileFeatureConfig = {
-          biome: featureBiome,
-          hue: featureHue,
-          saturation: featureSaturation,
-          rotation: featureRotation,
-          variation: featureVariation,
-          variant: Math.floor(Math.random() * 1_000_000),
+          biome: placement?.appearance?.biome ?? featureBiome,
+          hue: placement?.appearance?.hue ?? featureHue,
+          saturation: placement?.appearance?.saturation ?? featureSaturation,
+          rotation: placement?.rotation ?? featureRotation,
+          variation: placement?.appearance?.variation ?? featureVariation,
+          variant: placement?.appearance?.variant ?? 0,
+          modelSource: placement?.modelSource,
         };
-        if (selectedFeatureDefinition.kind === "light") {
+        if (placementDefinition.kind === "light") {
           const preset = LIGHTING_OPTIONS.find(
-            (option) => option.id === selectedFeatureDefinition.id,
+            (option) => option.id === placementDefinition.id,
           );
           patch = {
-            lightFixture: selectedFeatureDefinition.id as LightFeature,
+            lightFixture: placementDefinition.id as LightFeature,
             lightFeatureConfig: appearance,
             light: {
               color: lightColor || preset?.color || "#ff9a52",
@@ -1879,15 +2286,30 @@ export default function Home() {
           };
         } else {
           patch = {
-            feature: selectedFeatureDefinition.id as FeatureId,
+            feature: placementDefinition.id as FeatureId,
             featureConfig: appearance,
             door: undefined,
           };
         }
-        label = "Place " + selectedFeatureDefinition.label;
+        label = "Place " + placementDefinition.label;
       } else if (tool === "lighting") {
+        const placementLightType =
+          placement?.kind === "light" &&
+          LIGHTING_OPTIONS.some((option) => option.id === placement.id)
+            ? (placement.id as LightFeature)
+            : lightType;
+        const appearance: TileFeatureConfig = {
+          biome: placement?.appearance?.biome ?? featureBiome,
+          hue: placement?.appearance?.hue ?? featureHue,
+          saturation: placement?.appearance?.saturation ?? featureSaturation,
+          rotation: placement?.rotation ?? featureRotation,
+          variation: placement?.appearance?.variation ?? featureVariation,
+          variant: placement?.appearance?.variant ?? 0,
+          modelSource: placement?.modelSource,
+        };
         patch = {
-          lightFixture: lightType,
+          lightFixture: placementLightType,
+          lightFeatureConfig: appearance,
           light: {
             color: lightColor,
             intensity: lightIntensity,
@@ -1899,13 +2321,79 @@ export default function Home() {
         };
         label =
           "Place " +
-          (LIGHTING_OPTIONS.find((option) => option.id === lightType)?.label ||
+          (LIGHTING_OPTIONS.find((option) => option.id === placementLightType)?.label ||
             "light");
       }
       if (!patch) return;
+      const placementId =
+        placement?.id ??
+        (tool === "feature"
+          ? String(selectedFeatureDefinition.id)
+          : tool === "lighting"
+            ? String(lightType)
+            : tool === "door" || tool === "dungeon-entrance" || tool === "dungeon-exit"
+              ? tool
+              : undefined);
+      if (placementId) {
+        const anchorIndex = context?.anchorIndex ?? indices[0];
+        const layer =
+          placement?.kind ??
+          (tool === "lighting" ||
+          (tool === "feature" && selectedFeatureDefinition.kind === "light")
+            ? "light"
+            : "feature");
+        const placementRotation = placement?.rotation ?? featureRotation;
+        const variant = placementVariant(placementId, anchorIndex);
+        if (layer === "feature" && patch.featureConfig) {
+          patch = {
+            ...patch,
+            featureConfig: {
+              ...patch.featureConfig,
+              variant,
+              modelSource: placement?.modelSource,
+            },
+          };
+        } else if (layer === "light" && patch.lightFeatureConfig) {
+          patch = {
+            ...patch,
+            lightFeatureConfig: {
+              ...patch.lightFeatureConfig,
+              variant,
+              modelSource: placement?.modelSource,
+            },
+          };
+        }
+        if (
+          !featurePlacementIsValid(
+            currentFloor,
+            anchorIndex,
+            placementId,
+            placementRotation,
+            layer,
+          )
+        ) {
+          announce(
+            "That object does not fit here. Use level floor tiles at one elevation with no overlapping object.",
+          );
+          return;
+        }
+        commitCurrentFloor(
+          (floor) =>
+            placeFeatureFootprint(
+              floor,
+              anchorIndex,
+              placementId,
+              placementRotation,
+              layer,
+              patch || {},
+            ) ?? floor,
+          label,
+          `place-${placementId}:floor:${safeFloorIndex}`,
+        );
+        return;
+      }
       if (
-        ["water", "lava", "door", "dungeon-entrance", "dungeon-exit"].includes(tool) ||
-        (tool === "feature" && selectedFeatureDefinition.kind === "object")
+        ["water", "lava"].includes(tool)
       ) {
         commitProject(
           (current) =>
@@ -1928,8 +2416,8 @@ export default function Home() {
       commitProject,
       commitCurrentFloor,
       connectedTextures,
-      currentFloor.width,
-      currentFloor.tiles,
+      connectorKind,
+      currentFloor,
       doorOrientation,
       doorState,
       doorStyle,
@@ -1988,7 +2476,7 @@ export default function Home() {
     }
     return selectedIndices;
   }, [
-    currentFloor.tiles,
+    currentFloor,
     selectedIndices,
     selectedTiles,
     selectionScope,
@@ -2129,7 +2617,7 @@ export default function Home() {
   }, [
     announce,
     commitCurrentFloor,
-    currentFloor.tiles,
+    currentFloor,
     doorOrientation,
     doorState,
     doorStyle,
@@ -2137,17 +2625,41 @@ export default function Home() {
   ]);
 
   const applySelectedLightProperties = useCallback(() => {
-    const lightIndices = selectedIndices.filter(
-      (index) => Boolean(currentFloor.tiles[index]?.lightFixture),
-    );
-    if (!lightIndices.length) {
+    const lightAnchors = new Set<number>();
+    for (const index of selectedIndices) {
+      const tile = currentFloor.tiles[index];
+      const anchor = tile?.lightAnchor ?? index;
+      if (currentFloor.tiles[anchor]?.lightFixture) lightAnchors.add(anchor);
+    }
+    if (!lightAnchors.size) {
       announce("Select at least one placed light");
       return;
     }
-    commitCurrentFloor(
-      (floor) =>
-        paintTiles(floor, lightIndices, {
+    let nextFloor = currentFloor;
+    for (const anchor of lightAnchors) {
+      const original = currentFloor.tiles[anchor];
+      if (!original) continue;
+      const appearance: TileFeatureConfig = {
+        biome: original.lightFeatureConfig?.biome ?? original.biome,
+        hue: original.lightFeatureConfig?.hue ?? 0,
+        saturation: original.lightFeatureConfig?.saturation ?? 100,
+        rotation: original.lightFeatureConfig?.rotation ?? 0,
+        variation: original.lightFeatureConfig?.variation ?? 20,
+        variant:
+          original.lightFeatureConfig?.variant ??
+          placementVariant(String(lightType), anchor),
+        modelSource: original.lightFeatureConfig?.modelSource,
+      };
+      nextFloor = clearFeatureFootprints(nextFloor, [anchor], "light");
+      const placed = placeFeatureFootprint(
+        nextFloor,
+        anchor,
+        String(lightType),
+        appearance.rotation ?? 0,
+        "light",
+        {
           lightFixture: lightType,
+          lightFeatureConfig: appearance,
           light: {
             color: lightColor,
             intensity: lightIntensity,
@@ -2156,13 +2668,22 @@ export default function Home() {
             castsShadows: lightCastsShadows,
             orientation: lightOrientation,
           },
-        }),
+        },
+      );
+      if (!placed) {
+        announce("The selected light footprint does not fit in this position");
+        return;
+      }
+      nextFloor = placed;
+    }
+    commitCurrentFloor(
+      () => nextFloor,
       "Update selected lights",
     );
   }, [
     announce,
     commitCurrentFloor,
-    currentFloor.tiles,
+    currentFloor,
     lightCastsShadows,
     lightColor,
     lightFlicker,
@@ -2174,47 +2695,86 @@ export default function Home() {
   ]);
 
   const applySelectedFeatureAppearance = useCallback(() => {
-    const targetIndices = selectedIndices.filter((index) => {
+    const targets = new Map<
+      string,
+      { anchor: number; layer: "feature" | "light" }
+    >();
+    for (const index of selectedIndices) {
       const tile = currentFloor.tiles[index];
-      return Boolean(
-        (tile?.feature && EDITABLE_FEATURE_IDS.has(tile.feature as FeatureId)) ||
-          tile?.lightFixture,
-      );
-    });
-    if (!targetIndices.length) {
+      if (!tile) continue;
+      const featureAnchor = tile.featureAnchor ?? index;
+      const featureTile = currentFloor.tiles[featureAnchor];
+      if (
+        featureTile?.feature &&
+        EDITABLE_FEATURE_IDS.has(featureTile.feature as FeatureId)
+      ) {
+        targets.set(`feature:${featureAnchor}`, {
+          anchor: featureAnchor,
+          layer: "feature",
+        });
+      }
+      const lightAnchor = tile.lightAnchor ?? index;
+      if (currentFloor.tiles[lightAnchor]?.lightFixture) {
+        targets.set(`light:${lightAnchor}`, {
+          anchor: lightAnchor,
+          layer: "light",
+        });
+      }
+    }
+    if (!targets.size) {
       announce("Select at least one placed feature");
       return;
     }
-    const targetSet = new Set(targetIndices);
-    commitCurrentFloor(
-      (floor) => ({
-        ...floor,
-        tiles: floor.tiles.map((tile, index) => {
-          if (!targetSet.has(index)) return tile;
-          const next = { ...tile };
-          const appearance = (existing?: TileFeatureConfig): TileFeatureConfig => ({
-            biome: featureBiome,
-            hue: featureHue,
-            saturation: featureSaturation,
-            rotation: featureRotation,
-            variation: featureVariation,
-            variant: existing?.variant ?? Math.floor(Math.random() * 1_000_000),
-          });
-          if (tile.feature && EDITABLE_FEATURE_IDS.has(tile.feature as FeatureId)) {
-            next.featureConfig = appearance(tile.featureConfig);
-          }
-          if (tile.lightFixture) {
-            next.lightFeatureConfig = appearance(tile.lightFeatureConfig);
-          }
-          return next;
-        }),
-      }),
-      "Update feature appearance",
-    );
+    let nextFloor = currentFloor;
+    for (const target of targets.values()) {
+      const original = currentFloor.tiles[target.anchor];
+      const id =
+        target.layer === "feature" ? original?.feature : original?.lightFixture;
+      if (!original || !id) continue;
+      const existingAppearance =
+        target.layer === "feature"
+          ? original.featureConfig
+          : original.lightFeatureConfig;
+      const appearance: TileFeatureConfig = {
+        biome: featureBiome,
+        hue: featureHue,
+        saturation: featureSaturation,
+        rotation: featureRotation,
+        variation: featureVariation,
+        variant:
+          existingAppearance?.variant ?? placementVariant(String(id), target.anchor),
+        modelSource: existingAppearance?.modelSource,
+      };
+      nextFloor = clearFeatureFootprints(
+        nextFloor,
+        [target.anchor],
+        target.layer,
+      );
+      const placed = placeFeatureFootprint(
+        nextFloor,
+        target.anchor,
+        String(id),
+        featureRotation,
+        target.layer,
+        target.layer === "feature"
+          ? { feature: id as FeatureId, featureConfig: appearance }
+          : {
+              lightFixture: id as LightFeature,
+              lightFeatureConfig: appearance,
+              light: original.light,
+            },
+      );
+      if (!placed) {
+        announce("The rotated footprint does not fit on clear, level floor tiles");
+        return;
+      }
+      nextFloor = placed;
+    }
+    commitCurrentFloor(() => nextFloor, "Update feature appearance");
   }, [
     announce,
     commitCurrentFloor,
-    currentFloor.tiles,
+    currentFloor,
     featureBiome,
     featureHue,
     featureRotation,
@@ -2860,9 +3420,14 @@ export default function Home() {
     infoTileIndex !== null && currentFloor.tiles[infoTileIndex]
       ? infoTileIndex
       : selectedIndices[0] ?? (fallbackInfoIndex >= 0 ? fallbackInfoIndex : 0);
-  const infoTile = currentFloor.tiles[activeInfoIndex];
-  const infoX = activeInfoIndex % currentFloor.width;
-  const infoY = Math.floor(activeInfoIndex / currentFloor.width);
+  const hoveredInfoTile = currentFloor.tiles[activeInfoIndex];
+  const resolvedInfoIndex =
+    hoveredInfoTile?.featureAnchor ??
+    hoveredInfoTile?.lightAnchor ??
+    activeInfoIndex;
+  const infoTile = currentFloor.tiles[resolvedInfoIndex];
+  const infoX = resolvedInfoIndex % currentFloor.width;
+  const infoY = Math.floor(resolvedInfoIndex / currentFloor.width);
   const infoRoom = infoTile?.roomId
     ? currentFloor.rooms.find((room) => room.id === infoTile.roomId)
     : undefined;
@@ -3377,10 +3942,48 @@ export default function Home() {
                 height: activeRoomTemplate.height,
                 shape: activeRoomTemplate.shape,
               }}
+              featurePreview={
+                tool === "feature"
+                  ? {
+                      id: String(selectedFeatureDefinition.id),
+                      kind: selectedFeatureDefinition.kind === "light" ? "light" : "feature",
+                      rotation: featureRotation,
+                      appearance: {
+                        biome: featureBiome,
+                        hue: featureHue,
+                        saturation: featureSaturation,
+                        rotation: featureRotation,
+                        variation: featureVariation,
+                        variant: 0,
+                      },
+                    }
+                  : tool === "lighting" && lightingPanel === "fixtures"
+                    ? {
+                        id: String(lightType),
+                        kind: "light",
+                        rotation: featureRotation,
+                        appearance: {
+                          biome: featureBiome,
+                          hue: featureHue,
+                          saturation: featureSaturation,
+                          rotation: featureRotation,
+                          variation: featureVariation,
+                          variant: 0,
+                        },
+                    }
+                  : tool === "connector"
+                      ? { id: connectorKind, kind: "feature", rotation: featureRotation }
+                      : tool === "door" || tool === "dungeon-entrance" || tool === "dungeon-exit"
+                        ? { id: tool, kind: "feature", rotation: featureRotation }
+                        : undefined
+              }
               cameraCommand={cameraCommand}
               globalLighting={globalLighting}
               maxDynamicLights={24}
               lightingPlacementEnabled={lightingPanel === "fixtures"}
+              resolveMoveTarget={resolveMoveTarget}
+              onMovePlacement={movePlacement}
+              onPreviewRotationChange={setFeatureRotation}
               onSelectionChange={(next) => {
                 const filtered = selectForActiveTool(next);
                 if (filtered.size) {
@@ -3586,13 +4189,17 @@ export default function Home() {
                 <MousePointer2 size={12} />
                 {tool === "pan" && viewMode === "orbit"
                   ? "Left drag rotates"
-                  : isSelectionTool(tool)
-                    ? "Left drag selects"
+                  : tool === "select-feature" || tool === "select-structure"
+                    ? "Drag objects to move · Shift drag selects"
+                    : isSelectionTool(tool)
+                      ? "Left drag selects"
                     : "Drag previews · release applies"}
                 <span className="status-divider" />
                 <Hand size={12} /> Middle drag pans
                 <span className="status-divider" />
-                {viewMode === "orbit" ? "Wheel zooms · Alt drag rotates" : "Wheel zooms"}
+                {viewMode === "orbit"
+                  ? "Wheel zooms · Ctrl+wheel rotates preview · Alt drag rotates"
+                  : "Wheel zooms · Ctrl+wheel rotates preview"}
               </span>
               <span>
                 {selected.size
@@ -4672,7 +5279,7 @@ export default function Home() {
                           </label>
                           <label className="range-control"><span>Hue shift <output>{featureHue}°</output></span><input type="range" min="-180" max="180" value={featureHue} onChange={(event) => setFeatureHue(Number(event.target.value))} /></label>
                           <label className="range-control"><span>Saturation <output>{featureSaturation}%</output></span><input type="range" min="0" max="200" value={featureSaturation} onChange={(event) => setFeatureSaturation(Number(event.target.value))} /></label>
-                          <label className="range-control"><span>Rotation <output>{featureRotation}°</output></span><input type="range" min="0" max="359" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} /></label>
+                          <label className="range-control"><span>Rotation <output>{featureRotation}°</output></span><input type="range" min="0" max="345" step="15" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} /></label>
                           <label className="range-control"><span>Variation <output>{featureVariation}%</output></span><input type="range" min="0" max="100" value={featureVariation} onChange={(event) => setFeatureVariation(Number(event.target.value))} /></label>
                           <button className="secondary-action full" onClick={applySelectedFeatureAppearance}>
                             Apply feature appearance
@@ -5439,15 +6046,15 @@ export default function Home() {
                         <input
                           type="range"
                           min="0"
-                          max="359"
-                          step="1"
+                          max="345"
+                          step="15"
                           value={featureRotation}
                           onChange={(event) => setFeatureRotation(Number(event.target.value))}
                         />
                       </label>
                       <div className="compact-control-group">
                         <span><strong>Placement</strong><small>Preview on press, apply on release</small></span>
-                        <span className="control-value">Single tile</span>
+                        <span className="control-value">2 × 2 tiles</span>
                       </div>
                     </div>
                   </>
@@ -5503,12 +6110,23 @@ export default function Home() {
                           <option value="east-west">East / west</option>
                         </select>
                       </label>
+                      <label className="range-control">
+                        <span>Rotation <output>{featureRotation}°</output></span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="345"
+                          step="15"
+                          value={featureRotation}
+                          onChange={(event) => setFeatureRotation(Number(event.target.value))}
+                        />
+                      </label>
                       <div className="compact-control-group">
                         <span>
                           <strong>Placement</strong>
                           <small>Preview on press, apply on release</small>
                         </span>
-                        <span className="control-value">Single tile</span>
+                        <span className="control-value">1 × 1 tile</span>
                       </div>
                     </div>
                   </>
@@ -5557,6 +6175,23 @@ export default function Home() {
                           ))}
                         </select>
                       </label>
+                      <label className="range-control">
+                        <span>Rotation <output>{featureRotation}°</output></span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="345"
+                          step="15"
+                          value={featureRotation}
+                          onChange={(event) => setFeatureRotation(Number(event.target.value))}
+                        />
+                      </label>
+                      <div className="compact-control-group">
+                        <span><strong>Footprint</strong><small>Snaps on both linked levels</small></span>
+                        <span className="control-value">
+                          {rotatedFootprint(connectorKind, featureRotation).width} × {rotatedFootprint(connectorKind, featureRotation).height} tiles
+                        </span>
+                      </div>
                     </div>
                   </>
                 ) : tool === "feature" ? (
@@ -5648,7 +6283,7 @@ export default function Home() {
                             {feature.collection === "expansion" && <em className="asset-new-badge">New</em>}
                             <span>
                               <strong>{feature.label}</strong>
-                              <small>{feature.description}</small>
+                              <small>{feature.description} · {feature.footprint.width} × {feature.footprint.height} tiles</small>
                             </span>
                           </button>
                         );
@@ -5673,7 +6308,7 @@ export default function Home() {
                         </label>
                         <label className="range-control">
                           <span>Rotation <output>{featureRotation}°</output></span>
-                          <input type="range" min="0" max="359" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} />
+                          <input type="range" min="0" max="345" step="15" value={featureRotation} onChange={(event) => setFeatureRotation(Number(event.target.value))} />
                         </label>
                         <label className="range-control">
                           <span>Model variation <output>{featureVariation}%</output></span>
@@ -5702,7 +6337,9 @@ export default function Home() {
                     )}
                     <div className="compact-control-group">
                       <span><strong>Placement</strong><small>New stable variant on every release</small></span>
-                      <span className="control-value">Single tile</span>
+                      <span className="control-value">
+                        {rotatedFootprint(String(selectedFeatureDefinition.id), featureRotation).width} × {rotatedFootprint(String(selectedFeatureDefinition.id), featureRotation).height} tiles
+                      </span>
                     </div>
                   </>
                 ) : tool === "lighting" ? (
@@ -6225,6 +6862,8 @@ export default function Home() {
               <div><span>Undo / redo</span><kbd>Ctrl+Z / Ctrl+Shift+Z</kbd></div>
               <div><span>Pan from any tool</span><kbd>Middle drag</kbd></div>
               <div><span>Rotate in Orbit view</span><kbd>Alt+drag</kbd></div>
+              <div><span>Rotate placement preview 15°</span><kbd>Ctrl+wheel</kbd></div>
+              <div><span>Move selected-category object</span><kbd>Drag object</kbd></div>
               <div><span>Apply paint stroke</span><kbd>Release pointer</kbd></div>
             </div>
           </section>

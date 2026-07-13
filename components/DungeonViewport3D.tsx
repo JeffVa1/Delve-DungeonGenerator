@@ -1,26 +1,40 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type {
   DragEvent as ReactDragEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
-  WheelEvent as ReactWheelEvent,
 } from "react";
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 
 import type {
   BiomeId,
+  ConnectorKind,
   DungeonFloor,
   LightFeature,
   SurfaceStyleId,
   Tile,
   TileFeatureConfig,
 } from "@/lib/dungeon";
+import {
+  clearFeatureFootprints,
+  connectorPlacementIsValid,
+  featurePlacementIndices,
+  featurePlacementIsValid,
+} from "@/lib/dungeon";
 import { SURFACE_STYLES } from "@/lib/editor-catalog";
 import { EXPANSION_MODEL_ASSETS } from "@/lib/asset-expansion";
 import type { ExpansionProceduralModelId } from "@/lib/asset-expansion";
+import {
+  placementVariant,
+  rotatedFootprint,
+  runtimeModelSpec,
+  type RuntimeModelPart,
+} from "@/lib/model-catalog";
 
 export type DungeonViewMode = "top" | "iso" | "orbit";
 export type WallVisibility = "auto" | "full" | "hidden";
@@ -89,6 +103,27 @@ export interface HoveredTile {
   tile: Tile;
 }
 
+export interface ViewportFeaturePreview {
+  id: string;
+  kind: "feature" | "light";
+  rotation: number;
+  appearance?: TileFeatureConfig;
+}
+
+export interface ViewportPlacementDescriptor extends ViewportFeaturePreview {
+  modelSource: NonNullable<TileFeatureConfig["modelSource"]>;
+}
+
+export interface ViewportPaintContext {
+  anchorIndex: number;
+  placement?: ViewportPlacementDescriptor;
+}
+
+export interface ViewportMoveTarget extends ViewportFeaturePreview {
+  anchorIndex: number;
+  layer: "feature" | "light";
+}
+
 export interface DungeonViewport3DProps {
   floor: DungeonFloor;
   selected: ReadonlySet<number>;
@@ -99,7 +134,14 @@ export interface DungeonViewport3DProps {
   styles: string[];
   brushRadius: number;
   onSelectionChange: (selected: Set<number>) => void;
-  onPaint: (indices: number[], context?: { anchorIndex: number }) => void;
+  onPaint: (indices: number[], context?: ViewportPaintContext) => void;
+  resolveMoveTarget?: (index: number) => ViewportMoveTarget | null;
+  onMovePlacement?: (
+    sourceAnchorIndex: number,
+    targetAnchorIndex: number,
+    placement: ViewportPlacementDescriptor,
+  ) => void;
+  onPreviewRotationChange?: (rotation: number) => void;
   onContextMenu: (state: { index: number; x: number; y: number }) => void;
   onDropRoom: (templateId: string, x: number, y: number) => void;
   onHoverChange: (hovered: HoveredTile | null) => void;
@@ -113,6 +155,7 @@ export interface DungeonViewport3DProps {
     height: number;
     shape: "rect" | "round" | "cross";
   };
+  featurePreview?: ViewportFeaturePreview;
   selectionMode?: "rectangle" | "room" | "connected";
   globalLighting?: GlobalLightingOptions;
   maxDynamicLights?: number;
@@ -124,6 +167,10 @@ const WALL_ATLAS_URL = "/assets/mythgrid-wall-material-variants.png";
 const FLOOR_EXPANSION_ATLAS_URL = "/assets/surfaces/mythgrid-floor-expansion-atlas.webp";
 const WALL_EXPANSION_ATLAS_URL = "/assets/surfaces/mythgrid-wall-expansion-atlas.webp";
 const ELEVATION_STEP = 0.38;
+const runtimeGltfLoader = new GLTFLoader();
+const runtimeObjLoader = new OBJLoader();
+const runtimeAssetCache = new Map<string, THREE.Group>();
+const runtimeAssetLoads = new Map<string, Promise<THREE.Group>>();
 const TILE_SIZE = 1;
 const TILE_DEPTH = 0.16;
 const WALL_THICKNESS = 0.13;
@@ -132,6 +179,14 @@ const WALL_HEIGHT = 1.18;
 const CAMERA_DISTANCE = 68;
 const MAX_FEATURE_LIGHTS = 24;
 const POINT_LIGHT_SCALE = 26;
+const CONNECTOR_PREVIEW_IDS = new Set<string>([
+  "stairs-up",
+  "stairs-down",
+  "ladder",
+  "hole",
+  "portal",
+  "arch",
+]);
 
 /**
  * Shared production standard for every procedural prop and structure. New
@@ -173,6 +228,7 @@ const CORE_FEATURE_MODEL_QUALITY = {
   altar: { readableAs: "ritual stone altar", requiredParts: ["altar-slab", "altar-rune", "altar-candle"] },
   crystal: { readableAs: "crystal cluster", requiredParts: ["crystal-base", "crystal-0.65"] },
   brazier: { readableAs: "raised fire brazier", requiredParts: ["brazier-leg", "brazier-bowl", "brazier-flame"] },
+  "ritual-brazier": { readableAs: "ornate runed ritual brazier", requiredParts: ["ritual-brazier-base", "ritual-brazier-bowl", "ritual-brazier-rune", "ritual-brazier-flame"] },
   fountain: { readableAs: "tiered water fountain", requiredParts: ["fountain-base", "fountain-upper-bowl", "fountain-stream"] },
   treasure: { readableAs: "reinforced treasure chest", requiredParts: ["chest-base", "chest-lid", "chest-lock"] },
   pillar: { readableAs: "fluted stone pillar", requiredParts: ["pillar-base", "pillar-shaft", "pillar-flute"] },
@@ -236,9 +292,38 @@ const EXPANSION_FEATURE_MODEL_QUALITY = Object.fromEntries(
   ]),
 ) as unknown as Record<ExpansionProceduralModelId, FeatureModelQualitySpec>;
 
+const EXPANSION_TRAP_MODEL_QUALITY = {
+  "concealed-pitfall-cover": { readableAs: "concealed pitfall cover", requiredParts: ["pitfall-cover", "cover-seam"] },
+  "open-pit": { readableAs: "open floor pit", requiredParts: ["pit-void", "pit-rim"] },
+  "collapsing-floor-section": { readableAs: "hinged collapsing floor section", requiredParts: ["collapsing-panel", "collapse-hinge", "collapse-crack"] },
+  "falling-stone-block": { readableAs: "suspended falling stone block", requiredParts: ["falling-block", "suspension-chain"] },
+  "rolling-boulder": { readableAs: "rolling boulder on a stone track", requiredParts: ["rolling-boulder", "boulder-track"] },
+  "swinging-log": { readableAs: "chain-suspended swinging log", requiredParts: ["swinging-log", "log-chain"] },
+  "pendulum-axe": { readableAs: "hanging pendulum axe", requiredParts: ["pendulum-shaft", "pendulum-blade"] },
+  "wall-mounted-dart-launcher": { readableAs: "wall-mounted multi-barrel dart launcher", requiredParts: ["dart-launcher-housing", "dart-launcher-barrel", "dart-projectile"] },
+  "crossbow-turret": { readableAs: "pedestal-mounted crossbow turret", requiredParts: ["turret-stock", "crossbow-bow", "crossbow-bolt"] },
+  "poison-needle-lock": { readableAs: "poison needle lock plate", requiredParts: ["poison-lock-plate", "poison-lock-needle", "poison-lock-keyhole"] },
+  tripwire: { readableAs: "taut tripwire between anchor posts", requiredParts: ["tripwire-post", "tripwire-line"] },
+  "rope-snare": { readableAs: "coiled rope snare with trigger", requiredParts: ["snare-loop", "snare-trigger"] },
+  "bear-trap": { readableAs: "toothed iron bear trap", requiredParts: ["bear-trap-jaw", "bear-trap-tooth"] },
+  "falling-net": { readableAs: "weighted falling rope net", requiredParts: ["falling-net-rope", "net-weight"] },
+  "crushing-walls": { readableAs: "opposing spiked crushing walls", requiredParts: ["crushing-wall", "wall-spike"] },
+  "crushing-ceiling": { readableAs: "descending spiked crushing ceiling", requiredParts: ["crushing-ceiling-slab", "ceiling-spike"] },
+  "flame-jet": { readableAs: "floor nozzle emitting a flame jet", requiredParts: ["flame-nozzle", "flame-plume"] },
+  "frost-jet": { readableAs: "floor nozzle emitting a frost jet", requiredParts: ["frost-nozzle", "frost-shard"] },
+  "lightning-plate": { readableAs: "electrified lightning pressure plate", requiredParts: ["lightning-plate-coil", "lightning-arc"] },
+  "poison-gas-grate": { readableAs: "poison gas floor grate", requiredParts: ["poison-grate-slat", "poison-gas-cloud"] },
+  "sleep-gas-vent": { readableAs: "sleep gas floor vent", requiredParts: ["sleep-vent-hole", "sleep-gas-cloud"] },
+  "teleportation-trap": { readableAs: "concentric teleportation rune trap", requiredParts: ["teleportation-ring", "teleportation-glyph"] },
+  "polymorph-rune": { readableAs: "glowing polymorph paw rune", requiredParts: ["polymorph-paw-pad", "polymorph-paw-toe"] },
+  "alarm-bell-tripwire": { readableAs: "tripwire attached to an alarm bell", requiredParts: ["alarm-tripwire", "alarm-bell"] },
+  "mimic-floor-tile": { readableAs: "toothed mimic floor tile", requiredParts: ["mimic-floor-mouth", "mimic-floor-tooth", "mimic-floor-eye"] },
+} as const satisfies Partial<Record<ExpansionProceduralModelId, FeatureModelQualitySpec>>;
+
 const FEATURE_MODEL_QUALITY: Record<ProceduralModelId, FeatureModelQualitySpec> = {
   ...CORE_FEATURE_MODEL_QUALITY,
   ...EXPANSION_FEATURE_MODEL_QUALITY,
+  ...EXPANSION_TRAP_MODEL_QUALITY,
 };
 
 const DEFAULT_GLOBAL_LIGHTING = {
@@ -379,6 +464,8 @@ interface SceneState {
   resizeObserver: ResizeObserver;
   lastFrameTime: number;
   texturesReady: boolean;
+  assetRebuildQueued: boolean;
+  requestAssetRebuild: () => void;
 }
 
 type SurfaceTextureCache = Map<string, THREE.Texture>;
@@ -407,15 +494,28 @@ interface EditDrag {
   lastHit: TileHit;
   baseSelection: Set<number>;
   painted: Set<number>;
+  placement?: ViewportPlacementDescriptor;
 }
 
-type ActiveDrag = PanDrag | OrbitDrag | EditDrag;
+interface MovePlacementDrag {
+  mode: "move-placement";
+  pointerId: number;
+  sourceAnchorIndex: number;
+  targetHit: TileHit;
+  layer: "feature" | "light";
+  placement: ViewportPlacementDescriptor;
+  initialRotation: number;
+}
+
+type ActiveDrag = PanDrag | OrbitDrag | EditDrag | MovePlacementDrag;
 
 interface FeatureBuildContext {
   materials: ReturnType<typeof createFeatureMaterials>;
   geometries: Map<string, THREE.BufferGeometry>;
   animations: AnimatedObject[];
   lightCount: number;
+  allowExternal?: boolean;
+  onAssetReady?: () => void;
 }
 
 interface FeatureGlow {
@@ -434,9 +534,26 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   const propsRef = useRef<DungeonViewport3DProps>(props);
   const cameraCommandIdRef = useRef<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     propsRef.current = props;
   }, [props]);
+
+  useEffect(() => {
+    const featureId = props.featurePreview?.id;
+    const spec = featureId ? runtimeModelSpec(featureId) : undefined;
+    if (!featureId || !spec) return;
+    let active = true;
+    const rebuildWhenComplete = () => {
+      if (active && runtimeModelIsReady(featureId)) {
+        stateRef.current?.requestAssetRebuild();
+      }
+    };
+    for (const part of spec.parts) requestRuntimeAsset(part, rebuildWhenComplete);
+    rebuildWhenComplete();
+    return () => {
+      active = false;
+    };
+  }, [props.featurePreview?.id]);
 
   const rebuildSelection = useCallback((selection: ReadonlySet<number>) => {
     const state = stateRef.current;
@@ -460,7 +577,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     if (index === null || !floor.tiles[index]) {
       state.hoverRoot.visible = false;
       propsRef.current.onHoverChange(null);
-      syncRoomPreviewRoot(state, floor, null, propsRef.current);
+      syncPlacementPreviewRoot(state, floor, null, propsRef.current);
       return;
     }
     const x = index % floor.width;
@@ -473,13 +590,64 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       tileWorldZ(y, floor.height),
     );
     propsRef.current.onHoverChange({ index, x, y, tile: floor.tiles[index] });
-    syncRoomPreviewRoot(state, floor, index, propsRef.current);
+    syncPlacementPreviewRoot(state, floor, index, propsRef.current);
   }, []);
 
   const hitFromClient = useCallback((clientX: number, clientY: number) => {
     const state = stateRef.current;
     if (!state?.pickMesh) return null;
     return raycastTile(state, clientX, clientY, propsRef.current.floor);
+  }, []);
+
+  const handleCanvasWheel = useCallback((event: WheelEvent) => {
+    event.preventDefault();
+    const state = stateRef.current;
+    if (!state) return;
+    const current = propsRef.current;
+    const drag = dragRef.current;
+    const activePlacement =
+      drag?.mode === "move-placement"
+        ? drag.placement
+        : snapshotFeaturePlacement(current.featurePreview);
+    if (event.ctrlKey && activePlacement) {
+      const direction = event.deltaY === 0 ? 0 : event.deltaY > 0 ? 1 : -1;
+      if (!direction) return;
+      const rotation = normalizePlacementRotation(
+        activePlacement.rotation + direction * 15,
+      );
+      if (drag?.mode === "move-placement") {
+        drag.placement = {
+          ...drag.placement,
+          rotation,
+          appearance: drag.placement.appearance
+            ? { ...drag.placement.appearance, rotation }
+            : drag.placement.appearance,
+        };
+        syncMovePlacementPreviewRoot(state, current.floor, drag, current);
+      } else {
+        current.onPreviewRotationChange?.(rotation);
+        syncPlacementPreviewRoot(state, current.floor, state.hoveredIndex, {
+          ...current,
+          featurePreview: current.featurePreview
+            ? {
+                ...current.featurePreview,
+                rotation,
+                appearance: current.featurePreview.appearance
+                  ? { ...current.featurePreview.appearance, rotation }
+                  : current.featurePreview.appearance,
+              }
+            : undefined,
+        });
+      }
+      return;
+    }
+    const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.0018);
+    state.viewHeight = clamp(
+      state.viewHeight * factor,
+      4.5,
+      Math.max(140, state.fitHeight * 3),
+    );
+    state.projectionDirty = true;
   }, []);
 
   useEffect(() => {
@@ -571,7 +739,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
         propsRef.current.maxDynamicLights,
       );
       syncSelectionRoot(state, propsRef.current.floor, propsRef.current.selected);
-      syncRoomPreviewRoot(
+      syncPlacementPreviewRoot(
         state,
         propsRef.current.floor,
         state.hoveredIndex,
@@ -644,6 +812,26 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       resizeObserver,
       lastFrameTime: performance.now(),
       texturesReady: false,
+      assetRebuildQueued: false,
+      requestAssetRebuild: () => undefined,
+    };
+    state.requestAssetRebuild = () => {
+      if (state.assetRebuildQueued || stateRef.current !== state) return;
+      state.assetRebuildQueued = true;
+      requestAnimationFrame(() => {
+        state.assetRebuildQueued = false;
+        if (stateRef.current !== state || !state.texturesReady) return;
+        const current = propsRef.current;
+        buildDungeonWorld(
+          state,
+          current.floor,
+          current.styles,
+          current.showGrid,
+          current.maxDynamicLights,
+        );
+        syncSelectionRoot(state, current.floor, current.selected);
+        syncPlacementPreviewRoot(state, current.floor, state.hoveredIndex, current);
+      });
     };
     stateRef.current = state;
     applyGlobalLighting(state, propsRef.current.globalLighting);
@@ -658,6 +846,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     };
     canvas.addEventListener("mousedown", preventMiddleDefault, { passive: false });
     canvas.addEventListener("auxclick", preventMiddleDefault, { passive: false });
+    canvas.addEventListener("wheel", handleCanvasWheel, { passive: false });
 
     const animate = (time: number) => {
       const current = stateRef.current;
@@ -679,6 +868,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       resizeObserver.disconnect();
       canvas.removeEventListener("mousedown", preventMiddleDefault);
       canvas.removeEventListener("auxclick", preventMiddleDefault);
+      canvas.removeEventListener("wheel", handleCanvasWheel);
       if (state.worldRoot) disposeObjectTree(state.worldRoot);
       if (state.selectionRoot) disposeObjectTree(state.selectionRoot);
       if (state.paintPreviewRoot) disposeObjectTree(state.paintPreviewRoot);
@@ -694,7 +884,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       if (stateRef.current === state) stateRef.current = null;
       propsRef.current.onCanvasReady(null);
     };
-  }, []);
+  }, [handleCanvasWheel]);
 
   useEffect(() => {
     const state = stateRef.current;
@@ -723,7 +913,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     }
   }, [props.floor, props.maxDynamicLights, props.styles, setHoveredIndex]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const state = stateRef.current;
     if (!state) return;
     state.cameraMode = props.viewMode;
@@ -750,13 +940,13 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
   useEffect(() => {
     const state = stateRef.current;
     if (!state) return;
-    syncRoomPreviewRoot(
+    syncPlacementPreviewRoot(
       state,
       props.floor,
       state.hoveredIndex,
       propsRef.current,
     );
-  }, [props.floor, props.roomPreview, props.tool]);
+  }, [props.featurePreview, props.floor, props.roomPreview, props.tool]);
 
   useEffect(() => {
     const state = stateRef.current;
@@ -836,6 +1026,25 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       ? new Set(props.selected)
       : new Set<number>();
     if (isSelectionTool(props.tool)) {
+      const moveTarget = event.shiftKey
+        ? null
+        : props.resolveMoveTarget?.(hit.index) ?? null;
+      if (moveTarget) {
+        const placement = snapshotFeaturePlacement(moveTarget);
+        if (placement) {
+          publishSelection(new Set([moveTarget.anchorIndex]));
+          dragRef.current = {
+            mode: "move-placement",
+            pointerId: event.pointerId,
+            sourceAnchorIndex: moveTarget.anchorIndex,
+            targetHit: hit,
+            layer: moveTarget.layer,
+            placement,
+            initialRotation: placement.rotation,
+          };
+          return;
+        }
+      }
       const selectionMode = props.selectionMode ?? "rectangle";
       if (selectionMode !== "rectangle") {
         publishSelection(
@@ -872,6 +1081,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       lastHit: hit,
       baseSelection,
       painted: new Set<number>(),
+      placement: snapshotFeaturePlacement(props.featurePreview),
     };
     dragRef.current = drag;
     queuePaintStroke(
@@ -917,6 +1127,12 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
 
     const hit = hitFromClient(event.clientX, event.clientY);
     setHoveredIndex(hit?.index ?? null);
+    if (drag?.mode === "move-placement") {
+      if (!hit || hit.index === drag.targetHit.index) return;
+      drag.targetHit = hit;
+      syncMovePlacementPreviewRoot(state, props.floor, drag, props);
+      return;
+    }
     if (!drag || drag.mode === "select-fixed" || !hit) return;
     if (hit.index === drag.lastHit.index) return;
     if (drag.mode === "paint") {
@@ -928,6 +1144,10 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
           brushSizeForTool(props.tool, props.brushRadius),
           drag.painted,
         );
+      } else {
+        drag.painted.clear();
+        drag.painted.add(hit.index);
+        syncPaintPreviewRoot(state, props.floor, drag.painted);
       }
       drag.lastHit = hit;
       return;
@@ -953,13 +1173,32 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       if (drag.mode === "paint") {
         const cancelled = event.type === "pointercancel";
         if (!cancelled && drag.painted.size) {
-          propsRef.current.onPaint([...drag.painted], {
-            anchorIndex: drag.startHit.index,
+          const discretePlacement = !supportsPaintStroke(propsRef.current.tool);
+          propsRef.current.onPaint(discretePlacement ? [drag.lastHit.index] : [...drag.painted], {
+            anchorIndex: discretePlacement ? drag.lastHit.index : drag.startHit.index,
+            placement: discretePlacement ? drag.placement : undefined,
           });
         }
         const state = stateRef.current;
         if (state) {
           clearPaintPreviewRoot(state);
+        }
+      } else if (drag.mode === "move-placement") {
+        const cancelled = event.type === "pointercancel";
+        if (
+          !cancelled &&
+          (drag.targetHit.index !== drag.sourceAnchorIndex ||
+            drag.placement.rotation !== drag.initialRotation)
+        ) {
+          propsRef.current.onMovePlacement?.(
+            drag.sourceAnchorIndex,
+            drag.targetHit.index,
+            drag.placement,
+          );
+        }
+        const state = stateRef.current;
+        if (state) {
+          clearPlacementPreviewRoot(state);
         }
       }
       dragRef.current = null;
@@ -989,19 +1228,6 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
     if (!templateId) return;
     const hit = hitFromClient(event.clientX, event.clientY);
     if (hit) props.onDropRoom(templateId, hit.x, hit.y);
-  };
-
-  const wheelZoom = (event: ReactWheelEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    const state = stateRef.current;
-    if (!state) return;
-    const factor = Math.exp(clamp(event.deltaY, -120, 120) * 0.0018);
-    state.viewHeight = clamp(
-      state.viewHeight * factor,
-      4.5,
-      Math.max(140, state.fitHeight * 3),
-    );
-    state.projectionDirty = true;
   };
 
   const keyboardControl = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -1073,6 +1299,10 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
             hit,
             brushSizeForTool(props.tool, props.brushRadius),
           ),
+          {
+            anchorIndex: hit.index,
+            placement: snapshotFeaturePlacement(props.featurePreview),
+          },
         );
       }
       return;
@@ -1123,7 +1353,7 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       className={`dungeon-canvas dungeon-viewport-3d tool-${props.tool}`}
       role="application"
       tabIndex={0}
-      aria-label={`${props.floor.name} 3D dungeon editor. Arrow keys navigate, Enter applies the current tool, middle-mouse drag pans, Alt-drag or the Pan tool rotates in Orbit view, and the wheel zooms.`}
+      aria-label={`${props.floor.name} 3D dungeon editor. Arrow keys navigate, Enter applies the current tool, category Select tools drag placed objects, Ctrl plus wheel rotates placement previews by 15 degrees, middle-mouse drag pans, Alt-drag or the Pan tool rotates in Orbit view, and the wheel zooms.`}
       style={{ display: "block", width: "100%", height: "100%", touchAction: "none" }}
       onPointerDown={beginPointer}
       onPointerMove={movePointer}
@@ -1138,7 +1368,6 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
       }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={roomDrop}
-      onWheel={wheelZoom}
       onKeyDown={keyboardControl}
     />
   );
@@ -1453,6 +1682,8 @@ function buildDungeonWorld(
     geometries: new Map(),
     animations: state.animatedObjects,
     lightCount: 0,
+    allowExternal: true,
+    onAssetReady: state.requestAssetRebuild,
   };
   ownedMaterials.push(...Object.values(featureContext.materials));
   const lightLimit = clamp(Math.round(maxDynamicLights), 0, 64);
@@ -1512,6 +1743,8 @@ function buildDungeonWorld(
 
   floor.tiles.forEach((tile, index) => {
     if (tile.kind === "void" || !tile.feature) return;
+    const featureRotation =
+      tile.featureConfig?.rotation ?? ((index * 13) % 4) * 90;
     const feature = createFeatureModel(
       tile.feature,
       featureContext,
@@ -1519,16 +1752,31 @@ function buildDungeonWorld(
       tile.featureConfig,
       tile.biome,
     );
-    const x = index % floor.width;
-    const y = Math.floor(index / floor.width);
+    const occupied =
+      featurePlacementIndices(floor, index, tile.feature, featureRotation) ?? [index];
+    const x =
+      occupied.reduce((total, occupiedIndex) => total + (occupiedIndex % floor.width), 0) /
+      occupied.length;
+    const y =
+      occupied.reduce(
+        (total, occupiedIndex) => total + Math.floor(occupiedIndex / floor.width),
+        0,
+      ) / occupied.length;
     feature.position.set(
       tileWorldX(x, floor.width),
       tile.elevation * ELEVATION_STEP + 0.01,
       tileWorldZ(y, floor.height),
     );
-    feature.rotation.y = THREE.MathUtils.degToRad(
-      tile.featureConfig?.rotation ?? ((index * 13) % 4) * 90,
-    );
+    const automaticWallMount =
+      tile.feature === "wall-mounted-dart-launcher"
+        ? wallSconceMountAngle(floor, index)
+        : undefined;
+    feature.rotation.y =
+      automaticWallMount ?? THREE.MathUtils.degToRad(featureRotation);
+    if (automaticWallMount !== undefined) {
+      feature.position.x += Math.sin(automaticWallMount) * 0.19;
+      feature.position.z += Math.cos(automaticWallMount) * 0.19;
+    }
     if (tile.feature === "door" && tile.door) {
       applyDoorAppearance(feature, tile.door, index);
     }
@@ -1552,6 +1800,7 @@ function buildDungeonWorld(
   floor.tiles.forEach((tile, index) => {
     const renderTile = tile as RenderTile;
     if (tile.kind === "void" || !renderTile.lightFixture) return;
+    const fixtureRotation = renderTile.lightFeatureConfig?.rotation ?? 0;
     const fixture = createFeatureModel(
       renderTile.lightFixture,
       featureContext,
@@ -1559,8 +1808,21 @@ function buildDungeonWorld(
       tile.lightFeatureConfig,
       tile.biome,
     );
-    const x = index % floor.width;
-    const y = Math.floor(index / floor.width);
+    const occupied =
+      featurePlacementIndices(
+        floor,
+        index,
+        renderTile.lightFixture,
+        fixtureRotation,
+      ) ?? [index];
+    const x =
+      occupied.reduce((total, occupiedIndex) => total + (occupiedIndex % floor.width), 0) /
+      occupied.length;
+    const y =
+      occupied.reduce(
+        (total, occupiedIndex) => total + Math.floor(occupiedIndex / floor.width),
+        0,
+      ) / occupied.length;
     fixture.position.set(
       tileWorldX(x, floor.width),
       tile.elevation * ELEVATION_STEP + 0.01,
@@ -1575,7 +1837,7 @@ function buildDungeonWorld(
       orientationAngle(
         renderTile.light?.orientation,
         automaticWallMount ?? ((index * 13) % 4) * (Math.PI / 2),
-      ) + THREE.MathUtils.degToRad(tile.lightFeatureConfig?.rotation ?? 0);
+      ) + THREE.MathUtils.degToRad(fixtureRotation);
     if (automaticWallMount !== undefined) {
       fixture.position.x += Math.sin(automaticWallMount) * 0.09;
       fixture.position.z += Math.cos(automaticWallMount) * 0.09;
@@ -2443,6 +2705,170 @@ function createFeatureBoxGeometry(size: [number, number, number]) {
   return result;
 }
 
+function requestRuntimeAsset(
+  part: RuntimeModelPart,
+  onReady?: () => void,
+): THREE.Group | null {
+  const cached = runtimeAssetCache.get(part.url);
+  if (cached) return cached;
+  let pending = runtimeAssetLoads.get(part.url);
+  if (!pending) {
+    pending =
+      part.format === "gltf"
+        ? runtimeGltfLoader.loadAsync(part.url).then((result) => result.scene)
+        : runtimeObjLoader.loadAsync(part.url);
+    pending = pending.then((source) => {
+      source.name = `CC0 source ${part.url}`;
+      source.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = true;
+        object.receiveShadow = true;
+      });
+      runtimeAssetCache.set(part.url, source);
+      runtimeAssetLoads.delete(part.url);
+      return source;
+    });
+    runtimeAssetLoads.set(part.url, pending);
+  }
+  if (onReady) pending.then(onReady).catch(() => undefined);
+  return null;
+}
+
+function roleColor(role: RuntimeModelPart["materialRole"]) {
+  if (role === "bone") return 0xd1bf91;
+  if (role === "blood") return 0x9f1830;
+  if (role === "crystal") return 0x63e8eb;
+  if (role === "metal") return 0x71899a;
+  if (role === "accent") return 0x82502f;
+  return 0x8798a8;
+}
+
+function cloneRuntimePart(source: THREE.Group, part: RuntimeModelPart) {
+  const clone = source.clone(true);
+  clone.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.userData.sharedExternalGeometry = true;
+    const sourceMaterials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+    const materials = sourceMaterials.map((sourceMaterial) => {
+      const material =
+        part.format === "obj" || !(sourceMaterial instanceof THREE.MeshStandardMaterial)
+          ? new THREE.MeshStandardMaterial({
+              color: roleColor(part.materialRole),
+              roughness: part.materialRole === "metal" ? 0.36 : 0.72,
+              metalness: part.materialRole === "metal" ? 0.72 : 0.04,
+              emissive:
+                part.materialRole === "crystal" ? roleColor(part.materialRole) : 0x000000,
+              emissiveIntensity: part.materialRole === "crystal" ? 0.72 : 0,
+            })
+          : sourceMaterial.clone();
+      material.userData = {
+        ...material.userData,
+        retainTextures: true,
+        featureColorRole:
+          part.materialRole === "biome"
+            ? "biome"
+            : part.materialRole === "accent"
+              ? "accent"
+              : "fixed",
+      };
+      return material;
+    });
+    object.material = Array.isArray(object.material) ? materials : materials[0];
+  });
+  if (part.offset) clone.position.set(...part.offset);
+  if (part.rotation) clone.rotation.set(...part.rotation);
+  if (part.scale) clone.scale.setScalar(part.scale);
+  return clone;
+}
+
+function runtimeGlow(feature: string): FeatureGlow | undefined {
+  if (/crystal|orb|portal|rune|glyph|wisp|beacon|soul|lightning|magic/.test(feature)) {
+    return { color: 0x69e8ef, intensity: 2.5, distance: 5.5, height: 0.68 };
+  }
+  if (/torch|fire|flame|brazier|candle|lantern|hearth|ember|forge/.test(feature)) {
+    return { color: 0xff8b45, intensity: 2.7, distance: 5.2, flicker: true, height: 0.62 };
+  }
+  if (/fungus|flower|foxfire/.test(feature)) {
+    return { color: 0xb878ff, intensity: 1.8, distance: 4.2, height: 0.4 };
+  }
+  return undefined;
+}
+
+function createRuntimeFeatureModel(
+  feature: string,
+  context: FeatureBuildContext,
+  index: number,
+  appearance: TileFeatureConfig | undefined,
+  fallbackBiome: BiomeId,
+) {
+  const spec = runtimeModelSpec(feature);
+  if (!spec) return null;
+  const loaded = spec.parts.map((part) => ({
+    part,
+    source: requestRuntimeAsset(part, context.onAssetReady),
+  }));
+  if (loaded.some((entry) => !entry.source)) return null;
+  const group = new THREE.Group();
+  const content = new THREE.Group();
+  for (const entry of loaded) {
+    content.add(cloneRuntimePart(entry.source as THREE.Group, entry.part));
+  }
+  content.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(content);
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  for (const child of content.children) {
+    child.position.x -= center.x;
+    child.position.z -= center.z;
+    child.position.y -= bounds.min.y;
+  }
+  const targetWidth = Math.max(0.72, spec.footprint.width * 0.86);
+  const targetDepth = Math.max(0.72, spec.footprint.height * 0.86);
+  const targetHeight = spec.maxHeight ?? Math.max(0.78, Math.min(1.25, Math.max(spec.footprint.width, spec.footprint.height)));
+  const scale = Math.min(
+    targetWidth / Math.max(size.x, 0.001),
+    targetDepth / Math.max(size.z, 0.001),
+    targetHeight / Math.max(size.y, 0.001),
+  );
+  content.scale.setScalar(scale);
+  group.add(content);
+  group.name = feature;
+  group.userData.featureId = feature;
+  group.userData.modelSource = "external";
+  group.userData.modelProvider = spec.source;
+  group.userData.modelLicense = "CC0-1.0";
+  group.userData.glow = runtimeGlow(feature);
+  applyFeatureVariation(group, appearance, fallbackBiome, index);
+  return group;
+}
+
+function runtimeModelIsReady(feature: string) {
+  const spec = runtimeModelSpec(feature);
+  return Boolean(spec?.parts.length && spec.parts.every((part) => runtimeAssetCache.has(part.url)));
+}
+
+export function featureModelSource(
+  feature: string,
+): NonNullable<TileFeatureConfig["modelSource"]> {
+  return runtimeModelSpec(feature) ? "external" : "procedural";
+}
+
+export function snapshotFeaturePlacement(
+  preview: ViewportFeaturePreview | undefined,
+): ViewportPlacementDescriptor | undefined {
+  if (!preview) return undefined;
+  return {
+    id: preview.id,
+    kind: preview.kind,
+    rotation: preview.rotation,
+    appearance: preview.appearance ? { ...preview.appearance } : undefined,
+    modelSource:
+      preview.appearance?.modelSource ?? featureModelSource(preview.id),
+  };
+}
+
 function createFeatureModel(
   feature: NonNullable<Tile["feature"]> | LightFeature,
   context: FeatureBuildContext,
@@ -2450,14 +2876,39 @@ function createFeatureModel(
   appearance?: TileFeatureConfig,
   fallbackBiome: BiomeId = "stone",
 ) {
+  const requestedModelSource =
+    appearance?.modelSource ?? featureModelSource(String(feature));
+  if (
+    context.allowExternal &&
+    requestedModelSource === "external" &&
+    runtimeModelSpec(String(feature))
+  ) {
+    const external = createRuntimeFeatureModel(
+      String(feature),
+      context,
+      index,
+      appearance,
+      fallbackBiome,
+    );
+    if (external) return external;
+    const pending = new THREE.Group();
+    pending.name = `${String(feature)} exact model loading`;
+    pending.userData.featureId = String(feature);
+    pending.userData.modelSource = "external";
+    pending.userData.modelPending = true;
+    return pending;
+  }
   const group = new THREE.Group();
   group.name = feature;
+  group.userData.featureId = String(feature);
+  group.userData.modelSource = "procedural";
   const m = context.materials;
   const geometry = (key: string, factory: () => THREE.BufferGeometry) => {
-    let result = context.geometries.get(key);
+    const modelScopedKey = `${feature}:${key}`;
+    let result = context.geometries.get(modelScopedKey);
     if (!result) {
       result = factory();
-      context.geometries.set(key, result);
+      context.geometries.set(modelScopedKey, result);
     }
     return result;
   };
@@ -2581,6 +3032,380 @@ function createFeatureModel(
     mesh("urn-rim", () => new THREE.TorusGeometry(0.1, 0.022, 8, 18), m.gold, [x, y + 0.47 * scale, z], [Math.PI / 2, 0, 0], [scale, scale, scale]);
     for (const handleZ of [-1, 1]) {
       mesh("urn-handle", () => new THREE.TorusGeometry(0.09, 0.018, 8, 16, Math.PI), m.bronze, [x, y + 0.34 * scale, z + handleZ * 0.12 * scale], [0, handleZ > 0 ? 0 : Math.PI, Math.PI / 2], [scale, scale, scale]);
+    }
+  };
+  const addExpansionSemanticDetails = (modelId: ExpansionProceduralModelId) => {
+    const orb = (
+      name: string,
+      material: THREE.Material,
+      position: [number, number, number] = [0, 0.62, 0],
+      radius = 0.09,
+    ) => mesh(name, () => new THREE.SphereGeometry(radius, 12, 9), material, position);
+    const spike = (
+      name: string,
+      material: THREE.Material,
+      position: [number, number, number] = [0, 0.68, 0],
+      radius = 0.055,
+      height = 0.28,
+      sides = 7,
+      rotation: [number, number, number] = [0, 0, 0],
+    ) => mesh(name, () => new THREE.ConeGeometry(radius, height, sides), material, position, rotation);
+    const ring = (
+      name: string,
+      material: THREE.Material,
+      position: [number, number, number] = [0, 0.58, 0],
+      radius = 0.15,
+      rotation: [number, number, number] = [Math.PI / 2, 0, 0],
+      arc = Math.PI * 2,
+    ) => mesh(name, () => new THREE.TorusGeometry(radius, 0.022, 8, 22, arc), material, position, rotation);
+
+    switch (modelId) {
+      case "long-banquet-table":
+        for (const x of [-0.24, 0, 0.24]) orb("banquet-serving-plate", x === 0 ? m.gold : m.ceramic, [x, 0.59, 0], 0.055);
+        break;
+      case "writing-desk":
+        orb("writing-inkwell", m.black, [-0.22, 0.61, -0.08], 0.055);
+        segment("writing-quill", [-0.18, 0.64, -0.05], [0.03, 0.83, 0.03], 0.012, m.paper, 6);
+        break;
+      case "jailers-desk":
+        for (const x of [-0.12, 0, 0.12]) ring("jailer-key-ring", m.metal, [x, 0.61, 0], 0.055, [Math.PI / 2, 0, 0]);
+        break;
+      case "alchemist-workbench":
+        for (const x of [-0.2, 0, 0.2]) orb("alchemist-flask", x === 0 ? m.acid : m.violetGlow, [x, 0.69, 0], 0.06);
+        break;
+      case "weapon-cleaning-bench":
+        segment("cleaning-sword", [-0.32, 0.61, 0], [0.32, 0.66, 0], 0.025, m.silver, 8);
+        box("cleaning-cloth", [0.22, 0.025, 0.18], m.redCloth, [0.15, 0.62, 0.14]);
+        break;
+      case "simple-dining-chair":
+        box("dining-chair-back-slat", [0.08, 0.4, 0.035], m.wood, [0, 0.61, 0.19]);
+        break;
+      case "upholstered-armchair":
+        for (const x of [-0.25, 0.25]) box("armchair-arm", [0.1, 0.26, 0.42], m.redCloth, [x, 0.48, 0]);
+        box("armchair-cushion", [0.42, 0.1, 0.36], m.redCloth, [0, 0.45, 0]);
+        break;
+      case "standing-wardrobe":
+        for (const x of [-0.18, 0.18]) box("wardrobe-door-panel", [0.3, 0.58, 0.035], m.wood, [x, 0.48, -0.19]);
+        break;
+      case "storage-cabinet":
+        for (const x of [-0.16, 0.16]) orb("cabinet-door-knob", m.bronze, [x, 0.48, -0.2], 0.03);
+        break;
+      case "apothecary-shelf":
+        for (const x of [-0.22, -0.07, 0.09, 0.24]) orb("apothecary-bottle", x < 0 ? m.acid : m.violetGlow, [x, 0.54 + Math.abs(x) * 0.25, -0.2], 0.04);
+        break;
+      case "chest-of-drawers":
+        for (const y of [0.24, 0.45, 0.66]) {
+          box("drawer-front", [0.58, 0.15, 0.04], m.wood, [0, y, -0.2]);
+          orb("drawer-pull", m.bronze, [0, y, -0.235], 0.025);
+        }
+        break;
+
+      case "iron-strongbox":
+        for (const x of [-0.25, 0.25]) box("strongbox-iron-band", [0.06, 0.5, 0.47], m.metal, [x, 0.27, 0]);
+        break;
+      case "pirate-coffer":
+        for (const side of [-1, 1]) spike("pirate-coffer-skull-tooth", m.bone, [side * 0.06, 0.42, -0.26], 0.025, 0.11, 5, [Math.PI / 2, 0, 0]);
+        orb("pirate-coffer-skull", m.bone, [0, 0.46, -0.25], 0.07);
+        break;
+      case "arcane-lockbox":
+        ring("arcane-lock-rune", m.violetGlow, [0, 0.36, -0.26], 0.1, [0, 0, 0]);
+        break;
+      case "merchants-lockbox":
+        box("merchant-coin-slot", [0.18, 0.025, 0.045], m.gold, [0, 0.54, 0]);
+        break;
+      case "loose-gemstone-mound":
+        for (const x of [-0.18, 0, 0.18]) spike("loose-gemstone", x === 0 ? m.rubyGlow : m.amethystGlow, [x, 0.27, 0], 0.07, 0.18, 6);
+        break;
+      case "chalice-collection":
+        for (const x of [-0.2, 0, 0.2]) {
+          segment("chalice-stem", [x, 0.12, 0], [x, 0.3, 0], 0.018, m.gold, 8);
+          mesh("chalice-cup", () => new THREE.CylinderGeometry(0.08, 0.035, 0.13, 12), m.gold, [x, 0.34, 0]);
+        }
+        break;
+      case "jewelry-tray":
+        for (const x of [-0.18, 0, 0.18]) ring("jewelry-ring", x === 0 ? m.rubyGlow : m.gold, [x, 0.14, 0], 0.055);
+        break;
+      case "confiscated-adventurer-packs":
+        for (const x of [-0.2, 0.2]) box("adventurer-pack", [0.28, 0.32, 0.2], x < 0 ? m.leather : m.green, [x, 0.2, 0]);
+        break;
+      case "vault-deposit-boxes":
+        for (const x of [-0.22, 0, 0.22]) for (const y of [0.15, 0.32]) box("vault-deposit-drawer", [0.18, 0.12, 0.22], m.metal, [x, y, 0]);
+        break;
+      case "crown-display":
+        for (let ray = 0; ray < 5; ray += 1) spike("crown-point", m.gold, [-0.2 + ray * 0.1, 0.72 + (ray % 2) * 0.05, 0], 0.035, 0.18, 5);
+        break;
+      case "royal-regalia-stand":
+        orb("regalia-orb", m.rubyGlow, [-0.15, 0.58, 0], 0.11);
+        segment("regalia-scepter", [0.16, 0.3, 0], [0.16, 0.82, 0], 0.025, m.gold, 8);
+        break;
+      case "golden-idol-collection":
+        for (const x of [-0.2, 0, 0.2]) {
+          orb("golden-idol-head", m.gold, [x, 0.62, 0], 0.065);
+          box("golden-idol-body", [0.1, 0.22, 0.08], m.gold, [x, 0.45, 0]);
+        }
+        break;
+
+      case "sun-altar":
+        orb("sun-altar-disc", m.sunGlow, [0, 0.57, 0], 0.11);
+        for (let ray = 0; ray < 8; ray += 1) spike("sun-altar-ray", m.gold, [Math.sin(ray * Math.PI / 4) * 0.2, 0.57, Math.cos(ray * Math.PI / 4) * 0.2], 0.025, 0.13, 5, [Math.PI / 2, ray * Math.PI / 4, 0]);
+        break;
+      case "moon-altar":
+        ring("moon-altar-crescent", m.silver, [0, 0.58, 0], 0.16, [0, 0, 0], Math.PI * 1.45);
+        break;
+      case "necromantic-altar":
+        orb("necromantic-skull", m.bone, [0, 0.6, 0], 0.1);
+        for (const x of [-0.045, 0.045]) orb("necromantic-eye-socket", m.black, [x, 0.62, -0.08], 0.022);
+        break;
+      case "infernal-shrine":
+        for (const x of [-0.12, 0.12]) spike("infernal-horn", m.emberGlow, [x, 0.65, 0], 0.055, 0.3, 7, [0, 0, x < 0 ? 0.4 : -0.4]);
+        break;
+      case "celestial-altar":
+        ring("celestial-halo", m.sunGlow, [0, 0.65, 0], 0.18, [0, 0, 0]);
+        orb("celestial-star", m.opalGlow, [0, 0.65, 0], 0.07);
+        break;
+      case "frozen-altar":
+        for (const x of [-0.18, 0, 0.18]) spike("frozen-altar-icicle", m.cyanGlow, [x, 0.62 + Math.abs(x) * 0.25, 0], 0.05, 0.35 - Math.abs(x) * 0.4, 6);
+        break;
+      case "plague-altar":
+        for (const x of [-0.15, 0, 0.15]) orb("plague-pustule", m.acid, [x, 0.55 + Math.abs(x), 0], 0.055 + Math.abs(x) * 0.1);
+        break;
+      case "blood-moon-altar":
+        ring("blood-moon-crescent", m.freshBlood, [0, 0.58, 0], 0.17, [0, 0, 0], Math.PI * 1.45);
+        orb("blood-moon-drop", m.blood, [0, 0.37, 0], 0.045);
+        break;
+      case "elemental-fire-shrine":
+        for (const x of [-0.1, 0, 0.1]) spike("elemental-fire-flame", m.emberGlow, [x, 0.59 + Math.abs(x), 0], 0.06, 0.3, 8);
+        break;
+      case "volcanic-forge-shrine":
+        box("forge-anvil-top", [0.42, 0.12, 0.2], m.metal, [0, 0.57, 0]);
+        segment("forge-hammer", [-0.2, 0.62, 0], [0.2, 0.75, 0], 0.025, m.wood, 8);
+        break;
+      case "sacred-water-basin":
+        ring("sacred-water-halo", m.sunGlow, [0, 0.39, 0], 0.12);
+        break;
+      case "sea-god-shrine":
+        for (const side of [-1, 1]) ring("sea-shell-ridge", m.cyanGlow, [side * 0.1, 0.4, 0], 0.1, [Math.PI / 2, 0, side * 0.5], Math.PI);
+        break;
+      case "prophecy-pool":
+        orb("prophecy-vision-orb", m.violetGlow, [0, 0.48, 0], 0.13);
+        break;
+      case "earthen-monolith":
+        for (const x of [-0.16, 0.16]) orb("earthen-monolith-rock", m.darkStone, [x, 0.18, 0], 0.1);
+        break;
+      case "oath-stone":
+        for (const y of [0.37, 0.58, 0.79]) ring("oath-stone-band", m.gold, [0, y, 0], 0.17);
+        break;
+
+      case "cocooned-victim":
+        for (const y of [0.18, 0.3, 0.42]) ring("cocoon-wrap", m.linen, [0, y, 0], 0.2);
+        break;
+      case "mummified-body":
+        for (const z of [-0.18, 0, 0.18]) box("mummy-bandage", [0.44, 0.04, 0.09], m.linen, [0, 0.27, z]);
+        break;
+      case "decomposed-body":
+        for (const x of [-0.13, 0.12]) orb("decomposition-cavity", m.black, [x, 0.25, 0], 0.06);
+        break;
+      case "fallen-adventurer-remains":
+        box("fallen-adventurer-pack", [0.26, 0.22, 0.18], m.leather, [0.24, 0.22, 0.08]);
+        segment("fallen-adventurer-sword", [-0.3, 0.16, 0.18], [0.3, 0.18, 0.18], 0.02, m.silver, 8);
+        break;
+      case "chained-corpse":
+        for (const x of [-0.22, 0.22]) for (const y of [0.19, 0.38]) ring("corpse-chain-link", m.metal, [x, y, 0], 0.055, [0, 0, 0]);
+        break;
+      case "impaled-corpse":
+        segment("impalement-spike", [0, 0.05, 0], [0, 0.95, 0], 0.035, m.metal, 8);
+        break;
+      case "hanging-body":
+        segment("hanging-rope", [0, 0.42, 0], [0, 1.05, 0], 0.018, m.leather, 7);
+        ring("hanging-noose", m.leather, [0, 0.46, 0], 0.11, [0, 0, 0]);
+        break;
+      case "burned-remains":
+        for (const x of [-0.12, 0.12]) spike("burned-ember", m.emberGlow, [x, 0.24, 0], 0.035, 0.16, 7);
+        break;
+      case "frozen-remains":
+        for (const x of [-0.14, 0, 0.14]) spike("frozen-remains-icicle", m.cyanGlow, [x, 0.31, 0], 0.035, 0.22, 6);
+        break;
+      case "animal-carcass":
+        for (const x of [-0.22, 0.22]) segment("animal-carcass-leg", [x, 0.18, -0.1], [x, 0.12, 0.25], 0.035, m.bone, 7);
+        break;
+      case "monster-carcass":
+        for (const x of [-0.16, 0.16]) spike("monster-carcass-horn", m.bone, [x, 0.32, -0.15], 0.045, 0.26, 7, [Math.PI / 2, 0, x < 0 ? -0.3 : 0.3]);
+        segment("monster-carcass-tail", [0, 0.17, 0.18], [0.35, 0.12, 0.35], 0.035, m.freshBlood, 7);
+        break;
+
+      case "amethyst-fan":
+        for (const x of [-0.16, 0, 0.16]) spike("amethyst-fan-blade", m.amethystGlow, [x, 0.42, 0], 0.07, 0.55 - Math.abs(x), 6, [0, 0, -x * 1.8]);
+        break;
+      case "quartz-garden":
+        for (let crystal = 0; crystal < 6; crystal += 1) spike("quartz-garden-point", m.opalGlow, [Math.sin(crystal) * 0.24, 0.28 + (crystal % 3) * 0.08, Math.cos(crystal) * 0.2], 0.045, 0.34, 6);
+        break;
+      case "ruby-shard-cluster":
+        for (const x of [-0.18, 0, 0.18]) spike("ruby-cluster-shard", m.rubyGlow, [x, 0.34 + (x === 0 ? 0.12 : 0), 0], 0.07, 0.45, 5);
+        break;
+      case "sapphire-needles":
+        for (const x of [-0.2, -0.1, 0, 0.1, 0.2]) spike("sapphire-needle", m.cyanGlow, [x, 0.38 + Math.abs(x), 0], 0.025, 0.62 - Math.abs(x), 8);
+        break;
+      case "emerald-growth":
+        segment("emerald-growth-stem", [0, 0.08, 0], [0, 0.68, 0], 0.045, m.green, 8);
+        for (const side of [-1, 1]) spike("emerald-growth-leaf", m.emeraldGlow, [side * 0.15, 0.45, 0], 0.07, 0.32, 6, [0, 0, side * 0.8]);
+        break;
+      case "topaz-columns":
+        for (const x of [-0.18, 0, 0.18]) mesh("topaz-column", () => new THREE.CylinderGeometry(0.065, 0.09, 0.5 + (x === 0 ? 0.18 : 0), 6), m.topazGlow, [x, 0.34 + (x === 0 ? 0.09 : 0), 0]);
+        break;
+      case "obsidian-shard-formation":
+        for (const x of [-0.17, 0, 0.17]) spike("obsidian-blade-shard", m.obsidian, [x, 0.42, 0], 0.08, 0.58 - Math.abs(x), 4, [0, 0, x]);
+        break;
+      case "ice-crystal-bloom":
+        for (let petal = 0; petal < 7; petal += 1) spike("ice-bloom-petal", m.cyanGlow, [Math.sin(petal) * 0.18, 0.3, Math.cos(petal) * 0.18], 0.055, 0.35, 6, [0.8, petal, 0]);
+        break;
+      case "lightning-crystal":
+        segment("lightning-crystal-bolt", [-0.16, 0.25, 0], [0.1, 0.72, 0], 0.025, m.cyanGlow, 6);
+        break;
+      case "fire-crystal":
+        spike("fire-crystal-flame", m.emberGlow, [0, 0.55, 0], 0.1, 0.48, 9);
+        break;
+      case "poison-crystal":
+        orb("poison-crystal-droplet", m.acid, [0, 0.7, 0], 0.09);
+        break;
+      case "shadow-crystal":
+        ring("shadow-crystal-orbit", m.shadowGlow, [0, 0.55, 0], 0.21, [0.5, 0.2, 0]);
+        break;
+      case "sun-crystal":
+        for (let ray = 0; ray < 6; ray += 1) spike("sun-crystal-ray", m.sunGlow, [Math.sin(ray) * 0.18, 0.55, Math.cos(ray) * 0.18], 0.035, 0.22, 6, [Math.PI / 2, ray, 0]);
+        break;
+      case "moon-crystal":
+        ring("moon-crystal-crescent", m.opalGlow, [0, 0.58, 0], 0.18, [0, 0, 0], Math.PI * 1.45);
+        break;
+      case "exposed-crystal-vein":
+        for (const x of [-0.28, -0.12, 0.04, 0.2]) spike("crystal-vein-outcrop", m.cyanGlow, [x, 0.16 + Math.abs(x) * 0.2, 0], 0.035, 0.24, 6, [0, 0, x]);
+        break;
+      case "shattered-crystal-debris":
+        for (const [x, z] of [[-0.24, -0.14], [0.2, -0.1], [-0.08, 0.17], [0.25, 0.2]] as const) spike("shattered-crystal-fragment", m.cyanGlow, [x, 0.1, z], 0.045, 0.16, 5, [1.1, x, z]);
+        break;
+
+      case "wall-map":
+        box("wall-map-parchment", [0.58, 0.42, 0.02], m.paper, [0, 0.49, 0.14]);
+        for (const x of [-0.18, 0.12]) orb("wall-map-pin", x < 0 ? m.redCloth : m.gold, [x, 0.52, 0.12], 0.025);
+        break;
+      case "notice-board":
+        for (const [x, y] of [[-0.18, 0.58], [0.14, 0.49], [-0.05, 0.32]] as const) box("notice-sheet", [0.2, 0.16, 0.015], m.paper, [x, y, 0.14], [0, 0, x * 0.3]);
+        break;
+      case "hanging-cage":
+        for (const x of [-0.22, 0.22]) segment("hanging-cage-chain", [x, 0.78, 0], [0, 1.08, 0], 0.016, m.metal, 7);
+        break;
+      case "empty-floor-cage":
+        for (const x of [-0.24, 0.24]) box("floor-cage-foot", [0.12, 0.06, 0.12], m.metal, [x, 0.04, 0]);
+        break;
+      case "barrel-cluster":
+        for (const x of [-0.2, 0, 0.2]) mesh("clustered-barrel", () => new THREE.CylinderGeometry(0.12, 0.12, 0.34, 12), m.wood, [x, 0.18 + (x === 0 ? 0.1 : 0), 0]);
+        break;
+      case "supply-sacks":
+        for (const x of [-0.2, 0, 0.2]) orb("supply-sack", m.linen, [x, 0.18 + (x === 0 ? 0.07 : 0), 0], 0.14);
+        break;
+      case "rubble-pile":
+        for (const [x, z] of [[-0.2, -0.1], [0.16, -0.12], [0.02, 0.18]] as const) mesh("rubble-stone", () => new THREE.DodecahedronGeometry(0.13, 0), m.darkStone, [x, 0.14, z], [x, z, 0]);
+        break;
+      case "feast-spread":
+        for (const x of [-0.2, 0, 0.2]) {
+          mesh("feast-plate", () => new THREE.CylinderGeometry(0.1, 0.1, 0.02, 16), m.ceramic, [x, 0.13, 0]);
+          orb("feast-food", x === 0 ? m.green : m.emberGlow, [x, 0.18, 0], 0.055);
+        }
+        break;
+
+      case "chain-wrapped-column":
+        for (let link = 0; link < 7; link += 1) ring("column-chain-link", m.metal, [0, 0.22 + link * 0.13, 0], 0.22, [Math.PI / 2, link * 0.35, 0]);
+        break;
+      case "vine-covered-pillar":
+        for (let leaf = 0; leaf < 6; leaf += 1) orb("pillar-vine-leaf", m.green, [Math.sin(leaf) * 0.23, 0.25 + leaf * 0.12, Math.cos(leaf) * 0.23], 0.045);
+        break;
+      case "root-grown-pillar":
+        for (let root = 0; root < 5; root += 1) segment("pillar-root", [0, 0.12, 0], [Math.sin(root) * 0.36, 0.03, Math.cos(root) * 0.36], 0.035, m.darkWood, 7);
+        break;
+      case "square-masonry-pier":
+        for (const y of [0.3, 0.54, 0.78]) box("masonry-pier-joint", [0.42, 0.025, 0.03], m.darkStone, [0, y, -0.23]);
+        break;
+      case "wooden-support-post":
+        for (const side of [-1, 1]) box("support-post-brace", [0.07, 0.5, 0.08], m.darkWood, [side * 0.17, 0.35, 0], [0, 0, side * 0.55]);
+        break;
+      case "iron-structural-column":
+        for (const y of [0.2, 0.5, 0.8]) box("iron-column-flange", [0.5, 0.055, 0.5], m.metal, [0, y, 0]);
+        break;
+      case "frozen-ice-column":
+        for (const x of [-0.17, 0, 0.17]) spike("ice-column-icicle", m.cyanGlow, [x, 1.0, 0], 0.045, 0.3 - Math.abs(x) * 0.4, 6, [Math.PI, 0, 0]);
+        break;
+      case "lava-veined-column":
+        for (const y of [0.28, 0.5, 0.72]) ring("lava-column-vein", m.emberGlow, [0, y, 0], 0.21, [Math.PI / 2, y * 1.7, 0]);
+        break;
+      case "mosaic-tiled-column":
+        for (const y of [0.3, 0.52, 0.74]) for (const x of [-0.16, 0.16]) box("mosaic-column-tile", [0.12, 0.12, 0.035], y === 0.52 ? m.cyanGlow : m.gold, [x, y, -0.2]);
+        break;
+      case "fluted-marble-column":
+        for (let flute = 0; flute < 8; flute += 1) segment("marble-column-flute", [Math.sin(flute) * 0.2, 0.18, Math.cos(flute) * 0.2], [Math.sin(flute) * 0.2, 0.94, Math.cos(flute) * 0.2], 0.018, m.marble, 7);
+        break;
+      case "magical-water-column":
+        for (let drop = 0; drop < 5; drop += 1) orb("water-column-droplet", m.water, [Math.sin(drop) * 0.22, 0.25 + drop * 0.15, Math.cos(drop) * 0.22], 0.045);
+        break;
+      case "statue-topped-column":
+        orb("column-statue-head", m.paleStone, [0, 1.18, 0], 0.1);
+        box("column-statue-torso", [0.2, 0.28, 0.12], m.paleStone, [0, 1.0, 0]);
+        break;
+      case "gargoyle-column":
+        orb("gargoyle-head", m.darkStone, [0, 1.15, 0], 0.11);
+        for (const side of [-1, 1]) spike("gargoyle-wing", m.darkStone, [side * 0.18, 1.05, 0], 0.08, 0.32, 3, [0, 0, side * 0.7]);
+        break;
+
+      case "dwarven-forge-lamp":
+        box("forge-lamp-cage", [0.34, 0.38, 0.34], m.metal, [0, 0.38, 0]);
+        for (const side of [-1, 1]) spike("forge-lamp-rivet", m.gold, [side * 0.18, 0.4, 0], 0.025, 0.08, 6, [Math.PI / 2, 0, 0]);
+        break;
+      case "hooded-miner-lamp":
+        mesh("miner-lamp-hood", () => new THREE.SphereGeometry(0.22, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), m.metal, [0, 0.55, 0]);
+        segment("miner-lamp-handle", [-0.16, 0.65, 0], [0.16, 0.65, 0], 0.02, m.metal, 7);
+        break;
+      case "lava-glass-lamp":
+        orb("lava-glass-globe", m.emberGlow, [0, 0.47, 0], 0.2);
+        for (const y of [0.35, 0.49, 0.61]) ring("lava-glass-band", m.obsidian, [0, y, 0], 0.2);
+        break;
+      case "rune-floor-light":
+        ring("floor-light-rune", m.violetGlow, [0, 0.12, 0], 0.31);
+        break;
+      case "ceiling-rune-light":
+        ring("ceiling-light-rune", m.cyanGlow, [0, 0.9, 0], 0.31, [Math.PI / 2, 0, 0]);
+        segment("ceiling-rune-chain", [0, 0.9, 0], [0, 1.18, 0], 0.014, m.metal, 7);
+        break;
+      case "glowing-wall-glyph":
+        ring("wall-glyph-ring", m.violetGlow, [0, 0.55, 0.2], 0.27, [0, 0, 0]);
+        box("wall-glyph-stroke", [0.04, 0.38, 0.025], m.cyanGlow, [0, 0.55, 0.18], [0, 0, 0.45]);
+        break;
+      case "iron-chandelier":
+        for (const x of [-0.24, 0, 0.24]) segment("iron-chandelier-arm", [0, 0.66, 0], [x, 0.5, 0], 0.02, m.metal, 7);
+        break;
+      case "hanging-candle-wheel":
+        for (let candle = 0; candle < 8; candle += 1) spike("candle-wheel-flame", m.emberGlow, [Math.sin(candle) * 0.29, 0.73, Math.cos(candle) * 0.29], 0.025, 0.09, 7);
+        break;
+      case "will-o-wisp":
+        orb("wisp-core", m.cyanGlow, [0, 0.58, 0], 0.12);
+        segment("wisp-tail", [0, 0.52, 0], [-0.18, 0.26, 0.08], 0.022, m.cyanGlow, 7);
+        break;
+      case "coal-ember-mound":
+        for (const [x, z] of [[-0.16, -0.08], [0.12, -0.12], [0.02, 0.14]] as const) mesh("coal-ember", () => new THREE.DodecahedronGeometry(0.1, 0), x === 0.02 ? m.emberGlow : m.black, [x, 0.13, z]);
+        break;
+      case "glowing-fungus-lantern":
+        segment("fungus-lantern-stem", [0, 0.1, 0], [0, 0.48, 0], 0.045, m.linen, 8);
+        mesh("fungus-lantern-cap", () => new THREE.SphereGeometry(0.2, 14, 9, 0, Math.PI * 2, 0, Math.PI / 2), m.violetGlow, [0, 0.52, 0]);
+        break;
+      case "bioluminescent-flower":
+        segment("flower-light-stem", [0, 0.08, 0], [0, 0.45, 0], 0.025, m.green, 7);
+        for (let petal = 0; petal < 6; petal += 1) orb("flower-light-petal", m.opalGlow, [Math.sin(petal) * 0.12, 0.5, Math.cos(petal) * 0.12], 0.065);
+        break;
+      case "stone-fireplace":
+        for (const x of [-0.28, 0.28]) box("fireplace-pillar", [0.18, 0.58, 0.24], m.darkStone, [x, 0.32, 0]);
+        box("fireplace-mantle", [0.76, 0.14, 0.3], m.paleStone, [0, 0.66, 0]);
+        break;
+      case "forge-hearth":
+        box("forge-hearth-bed", [0.72, 0.18, 0.5], m.darkStone, [0, 0.18, 0]);
+        for (const x of [-0.18, 0, 0.18]) orb("forge-hearth-coal", m.emberGlow, [x, 0.31, 0], 0.07);
+        break;
     }
   };
   const buildExpansionModel = (modelId: ExpansionProceduralModelId) => {
@@ -3044,48 +3869,175 @@ function createFeatureModel(
         mesh("expansion-detail", () => new THREE.OctahedronGeometry(0.075), m.gold, [0.05, 0.28, -0.04]);
       }
     } else if (asset.category === "traps") {
-      box("expansion-base", [0.82, 0.055, 0.82], archetype === "pit" ? m.darkStone : m.metal, [0, 0.03, 0]);
-      if (archetype === "pit") {
-        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.31, 0.35, 0.04, 24), theme === "open" ? m.black : m.wood, [0, 0.065, 0]);
-        for (let crack = 0; crack < 6; crack += 1) {
-          const angle = (crack / 6) * Math.PI * 2;
-          box("expansion-detail", [0.035, 0.025, 0.28], theme === "concealed" ? m.wood : m.darkStone, [Math.sin(angle) * 0.18, 0.09, Math.cos(angle) * 0.18], [0, angle, 0]);
-        }
-      } else if (["falling", "rolling", "swinging", "crusher"].includes(archetype)) {
-        const primaryFactory = theme === "boulder" ? () => new THREE.DodecahedronGeometry(0.34, 1) : theme === "axe" ? () => new THREE.ConeGeometry(0.18, 0.55, 4) : () => new THREE.BoxGeometry(0.58, 0.32, 0.4);
-        mesh("expansion-primary", primaryFactory, theme === "log" ? m.wood : m.stone, [0, 0.32, 0], [theme === "axe" ? Math.PI / 2 : 0, 0, variant * 0.1]);
-        segment("expansion-detail", [-0.36, 0.62, 0], [0.36, 0.62, 0], 0.025, m.metal, 9);
-      } else if (["projectile", "lock"].includes(archetype)) {
-        box("expansion-primary", [0.54, 0.38, 0.28], m.darkWood, [0, 0.24, 0.14]);
-        if (theme === "crossbow") {
-          segment("crossbow-stock", [0, 0.24, 0.15], [0, 0.24, -0.35], 0.035, m.wood, 9);
-          mesh("expansion-detail", () => new THREE.TorusGeometry(0.28, 0.025, 8, 20, Math.PI), m.metal, [0, 0.26, -0.18], [0, 0, Math.PI / 2]);
-          mesh("crossbow-bolt", () => new THREE.ConeGeometry(0.025, 0.5, 6), m.silver, [0, 0.28, -0.28], [Math.PI / 2, 0, 0]);
-        } else for (const x of [-0.18, 0, 0.18]) mesh("expansion-detail", () => new THREE.ConeGeometry(0.035, 0.32, 6), theme === "needle" ? m.acid : m.metal, [x, 0.25, -0.18], [Math.PI / 2, 0, 0]);
-      } else if (archetype === "net") {
-        mesh("expansion-primary", () => new THREE.TorusGeometry(0.34, 0.02, 8, 24), m.leather, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
-        for (const offset of [-0.24, -0.12, 0, 0.12, 0.24]) {
-          segment("expansion-detail", [-0.3, 0.1, offset], [0.3, 0.1, offset], 0.009, m.linen, 6);
-          segment("net-rope", [offset, 0.1, -0.3], [offset, 0.1, 0.3], 0.009, m.linen, 6);
-        }
-        for (const [x, z] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]] as const) mesh("net-weight", () => new THREE.SphereGeometry(0.045, 9, 7), m.metal, [x, 0.09, z]);
-      } else if (["wire", "snare", "alarm", "jaw-trap"].includes(archetype)) {
-        mesh("expansion-primary", () => new THREE.TorusGeometry(archetype === "jaw-trap" ? 0.28 : 0.34, 0.025, 8, 24), archetype === "jaw-trap" ? m.metal : m.leather, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
-        for (const angle of [0, Math.PI / 2]) box("expansion-detail", [0.05, 0.12, 0.58], archetype === "jaw-trap" ? m.metal : m.leather, [0, 0.11, 0], [0, angle, 0]);
-        if (archetype === "jaw-trap") for (let tooth = 0; tooth < 12; tooth += 1) {
-          const angle = (tooth / 12) * Math.PI * 2;
-          mesh("bear-trap-tooth", () => new THREE.ConeGeometry(0.025, 0.12, 5), m.silver, [Math.sin(angle) * 0.27, 0.17, Math.cos(angle) * 0.27], [0, 0, angle]);
-        }
-        if (archetype === "wire") for (const z of [-0.24, 0.24]) segment("tripwire", [-0.4, 0.13, z], [0.4, 0.13, -z], 0.008, m.silver, 6);
-        if (archetype === "alarm") mesh("alarm-bell", () => new THREE.ConeGeometry(0.12, 0.2, 12), m.gold, [0.28, 0.24, 0]);
-      } else if (["jet", "gas-vent"].includes(archetype)) {
-        mesh("expansion-primary", () => new THREE.CylinderGeometry(0.24, 0.3, 0.12, 16), m.rust, [0, 0.1, 0]);
-        for (const [x, z] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]] as const) mesh("expansion-detail", () => new THREE.CylinderGeometry(0.045, 0.07, 0.18, 10), accent, [x, 0.18, z]);
-        group.userData.glow = { color: (accent as THREE.MeshStandardMaterial).color?.getHex?.() ?? 0xff642e, intensity: 1.3, distance: 3.2 };
-      } else {
-        mesh("expansion-primary", () => new THREE.CircleGeometry(0.34, 28), accent, [0, 0.07, 0], [-Math.PI / 2, 0, 0]);
-        for (const angle of [0, Math.PI / 3, Math.PI * 2 / 3]) box("expansion-detail", [0.035, 0.02, 0.55], angle === 0 ? accent : secondary, [0, 0.08, 0], [0, angle, 0]);
-        if (archetype === "mimic") for (const x of [-0.24, -0.08, 0.08, 0.24]) mesh("mimic-floor-tooth", () => new THREE.ConeGeometry(0.04, 0.16, 5), m.bone, [x, 0.14, -0.3]);
+      switch (modelId) {
+        case "concealed-pitfall-cover":
+          box("expansion-base", [0.88, 0.06, 0.88], m.darkStone, [0, 0.03, 0]);
+          for (const x of [-0.3, -0.1, 0.1, 0.3]) box("pitfall-cover", [0.18, 0.045, 0.74], m.wood, [x, 0.08, 0]);
+          for (const rotation of [-0.55, 0.42]) box("cover-seam", [0.025, 0.018, 0.58], m.black, [0, 0.11, 0], [0, rotation, 0]);
+          break;
+        case "open-pit":
+          mesh("pit-rim", () => new THREE.TorusGeometry(0.39, 0.08, 8, 28), m.stone, [0, 0.09, 0], [Math.PI / 2, 0, 0]);
+          mesh("pit-void", () => new THREE.CircleGeometry(0.32, 28), m.black, [0, 0.055, 0], [-Math.PI / 2, 0, 0]);
+          for (let stone = 0; stone < 6; stone += 1) {
+            const angle = (stone / 6) * Math.PI * 2;
+            box("pit-rim-stone", [0.2, 0.09, 0.13], stone % 2 ? m.darkStone : m.paleStone, [Math.sin(angle) * 0.36, 0.1, Math.cos(angle) * 0.36], [0, angle, 0]);
+          }
+          break;
+        case "collapsing-floor-section":
+          box("expansion-base", [0.9, 0.045, 0.9], m.darkStone, [0, 0.025, 0]);
+          for (const [x, z] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]] as const) box("collapsing-panel", [0.4, 0.055, 0.4], m.stone, [x, 0.08, z], [0, x * z, 0]);
+          for (const x of [-0.25, 0.25]) mesh("collapse-hinge", () => new THREE.CylinderGeometry(0.025, 0.025, 0.32, 8), m.rust, [x, 0.13, 0.39], [0, 0, Math.PI / 2]);
+          for (const rotation of [-0.7, 0.5]) box("collapse-crack", [0.025, 0.025, 0.62], m.black, [0, 0.12, 0], [0, rotation, 0]);
+          break;
+        case "falling-stone-block":
+          box("expansion-base", [0.5, 0.12, 0.38], m.metal, [0, 1.02, 0]);
+          box("falling-block", [0.64, 0.58, 0.62], m.darkStone, [0, 0.52, 0]);
+          for (const x of [-0.18, 0.18]) segment("suspension-chain", [x, 0.8, 0], [x, 1.02, 0], 0.02, m.metal, 8);
+          for (const [x, z] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]] as const) box("falling-block-corner", [0.1, 0.64, 0.1], m.stone, [x, 0.52, z]);
+          break;
+        case "rolling-boulder":
+          for (const x of [-0.34, 0.34]) box("boulder-track", [0.12, 0.12, 0.92], m.darkStone, [x, 0.07, 0]);
+          mesh("rolling-boulder", () => new THREE.DodecahedronGeometry(0.38, 1), m.stone, [0, 0.43, 0]);
+          box("boulder-chock", [0.38, 0.16, 0.16], m.wood, [0, 0.12, 0.38], [0.2, 0, 0]);
+          break;
+        case "swinging-log":
+          box("expansion-base", [0.9, 0.1, 0.16], m.metal, [0, 0.98, 0]);
+          mesh("swinging-log", () => new THREE.CylinderGeometry(0.17, 0.2, 0.82, 14), m.wood, [0, 0.46, 0], [0, 0, Math.PI / 2]);
+          for (const x of [-0.31, 0.31]) segment("log-chain", [x, 0.5, 0], [x, 0.98, 0], 0.02, m.metal, 8);
+          for (const x of [-0.2, 0.2]) mesh("log-iron-band", () => new THREE.TorusGeometry(0.19, 0.025, 8, 18), m.rust, [x, 0.46, 0], [0, Math.PI / 2, 0]);
+          break;
+        case "pendulum-axe":
+          mesh("expansion-base", () => new THREE.CylinderGeometry(0.14, 0.18, 0.18, 12), m.metal, [0, 1.02, 0], [0, 0, Math.PI / 2]);
+          segment("pendulum-shaft", [0, 0.98, 0], [0, 0.36, 0], 0.035, m.darkWood, 9);
+          mesh("pendulum-blade", () => new THREE.ConeGeometry(0.26, 0.58, 4), m.silver, [0, 0.28, 0], [Math.PI / 2, 0, 0]);
+          box("axe-collar", [0.28, 0.08, 0.1], m.bronze, [0, 0.42, 0]);
+          break;
+        case "wall-mounted-dart-launcher":
+          box("expansion-base", [0.76, 0.72, 0.1], m.darkStone, [0, 0.46, 0.31]);
+          box("dart-launcher-housing", [0.62, 0.52, 0.3], m.metal, [0, 0.46, 0.14]);
+          for (const x of [-0.18, 0, 0.18]) {
+            mesh("dart-launcher-barrel", () => new THREE.CylinderGeometry(0.055, 0.065, 0.42, 12), m.black, [x, 0.47, -0.12], [Math.PI / 2, 0, 0]);
+            mesh("dart-launcher-muzzle", () => new THREE.TorusGeometry(0.067, 0.018, 8, 16), m.bronze, [x, 0.47, -0.34]);
+            segment("dart-projectile", [x, 0.47, -0.25], [x, 0.47, -0.62], 0.012, m.silver, 7);
+            mesh("dart-tip", () => new THREE.ConeGeometry(0.025, 0.1, 6), m.silver, [x, 0.47, -0.66], [Math.PI / 2, 0, 0]);
+          }
+          for (const [x, y] of [[-0.31, 0.2], [0.31, 0.2], [-0.31, 0.72], [0.31, 0.72]] as const) mesh("launcher-mounting-bolt", () => new THREE.CylinderGeometry(0.025, 0.025, 0.04, 10), m.bronze, [x, y, 0.24], [Math.PI / 2, 0, 0]);
+          break;
+        case "crossbow-turret":
+          mesh("expansion-base", () => new THREE.CylinderGeometry(0.32, 0.38, 0.14, 14), m.darkStone, [0, 0.07, 0]);
+          segment("turret-pedestal", [0, 0.1, 0], [0, 0.38, 0], 0.08, m.metal, 10);
+          box("turret-stock", [0.14, 0.16, 0.72], m.wood, [0, 0.46, -0.08]);
+          mesh("crossbow-bow", () => new THREE.TorusGeometry(0.34, 0.025, 8, 24, Math.PI), m.metal, [0, 0.47, -0.38], [0, 0, Math.PI / 2]);
+          segment("crossbow-string", [-0.34, 0.47, -0.38], [0, 0.47, -0.04], 0.008, m.linen, 6);
+          segment("crossbow-string", [0.34, 0.47, -0.38], [0, 0.47, -0.04], 0.008, m.linen, 6);
+          segment("crossbow-bolt", [0, 0.51, 0.02], [0, 0.51, -0.52], 0.012, m.silver, 7);
+          break;
+        case "poison-needle-lock":
+          box("poison-lock-plate", [0.46, 0.54, 0.08], m.metal, [0, 0.42, 0.28]);
+          mesh("poison-lock-keyhole", () => new THREE.TorusGeometry(0.065, 0.018, 8, 16), m.black, [0, 0.42, 0.23]);
+          for (const x of [-0.16, 0.16]) {
+            mesh("poison-lock-needle", () => new THREE.ConeGeometry(0.018, 0.32, 7), m.acid, [x, 0.42, 0.02], [Math.PI / 2, 0, 0]);
+            mesh("needle-spring", () => new THREE.TorusGeometry(0.035, 0.009, 6, 14), m.rust, [x, 0.42, 0.17]);
+          }
+          break;
+        case "tripwire":
+          for (const x of [-0.42, 0.42]) segment("tripwire-post", [x, 0.02, 0], [x, 0.34, 0], 0.035, m.metal, 8);
+          segment("tripwire-line", [-0.42, 0.15, 0], [0.42, 0.15, 0], 0.009, m.silver, 6);
+          for (const x of [-0.42, 0.42]) mesh("tripwire-anchor", () => new THREE.TorusGeometry(0.055, 0.012, 6, 12), m.rust, [x, 0.15, 0]);
+          break;
+        case "rope-snare":
+          mesh("snare-loop", () => new THREE.TorusGeometry(0.34, 0.025, 8, 28), m.leather, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
+          segment("snare-trigger", [0.28, 0.06, 0.18], [0.4, 0.34, 0.28], 0.025, m.wood, 8);
+          segment("snare-rope-tail", [0.27, 0.1, 0.16], [0.4, 0.34, 0.28], 0.018, m.leather, 7);
+          box("snare-pressure-stick", [0.48, 0.04, 0.06], m.darkWood, [0, 0.09, 0]);
+          break;
+        case "bear-trap":
+          mesh("expansion-base", () => new THREE.TorusGeometry(0.3, 0.035, 8, 28), m.rust, [0, 0.08, 0], [Math.PI / 2, 0, 0]);
+          for (const rotation of [-0.58, 0.58]) mesh("bear-trap-jaw", () => new THREE.TorusGeometry(0.28, 0.035, 8, 20, Math.PI), m.metal, [0, 0.17, 0], [Math.PI / 2, rotation, 0]);
+          for (let tooth = 0; tooth < 12; tooth += 1) {
+            const angle = (tooth / 12) * Math.PI * 2;
+            mesh("bear-trap-tooth", () => new THREE.ConeGeometry(0.025, 0.14, 5), m.silver, [Math.sin(angle) * 0.27, 0.22, Math.cos(angle) * 0.27], [0, 0, angle]);
+          }
+          mesh("bear-trap-trigger", () => new THREE.CylinderGeometry(0.1, 0.1, 0.035, 14), m.bronze, [0, 0.1, 0]);
+          break;
+        case "falling-net":
+          box("expansion-base", [0.78, 0.07, 0.08], m.wood, [0, 0.92, 0]);
+          for (const offset of [-0.3, -0.15, 0, 0.15, 0.3]) {
+            segment("falling-net-rope", [offset, 0.88, 0], [offset, 0.14, 0], 0.009, m.linen, 6);
+            segment("falling-net-crossrope", [-0.36, 0.2 + (offset + 0.3), 0], [0.36, 0.2 + (offset + 0.3), 0], 0.009, m.linen, 6);
+          }
+          for (const x of [-0.36, 0.36]) mesh("net-weight", () => new THREE.SphereGeometry(0.055, 10, 8), m.metal, [x, 0.12, 0]);
+          break;
+        case "crushing-walls":
+          box("expansion-base", [0.94, 0.06, 0.8], m.darkStone, [0, 0.03, 0]);
+          for (const x of [-0.38, 0.38]) {
+            box("crushing-wall", [0.2, 0.78, 0.76], m.stone, [x, 0.42, 0]);
+            for (const y of [0.24, 0.48, 0.72]) for (const z of [-0.22, 0.22]) mesh("wall-spike", () => new THREE.ConeGeometry(0.045, 0.24, 7), m.metal, [x * 0.67, y, z], [0, 0, x < 0 ? -Math.PI / 2 : Math.PI / 2]);
+          }
+          break;
+        case "crushing-ceiling":
+          for (const x of [-0.32, 0.32]) segment("ceiling-guide", [x, 0.05, 0], [x, 0.98, 0], 0.025, m.metal, 8);
+          box("crushing-ceiling-slab", [0.82, 0.16, 0.78], m.darkStone, [0, 0.82, 0]);
+          for (const x of [-0.25, 0, 0.25]) for (const z of [-0.22, 0.22]) mesh("ceiling-spike", () => new THREE.ConeGeometry(0.045, 0.3, 7), m.metal, [x, 0.62, z], [Math.PI, 0, 0]);
+          break;
+        case "flame-jet":
+          mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.1, 16), m.darkStone, [0, 0.05, 0]);
+          mesh("flame-nozzle", () => new THREE.CylinderGeometry(0.12, 0.2, 0.2, 14), m.rust, [0, 0.18, 0]);
+          for (const x of [-0.1, 0, 0.1]) mesh("flame-plume", () => new THREE.ConeGeometry(0.09, 0.58 - Math.abs(x), 9), m.emberGlow, [x, 0.52, 0]);
+          group.userData.glow = { color: 0xff642e, intensity: 1.5, distance: 3.4 };
+          break;
+        case "frost-jet":
+          mesh("expansion-base", () => new THREE.CylinderGeometry(0.3, 0.36, 0.1, 16), m.darkStone, [0, 0.05, 0]);
+          mesh("frost-nozzle", () => new THREE.CylinderGeometry(0.12, 0.2, 0.2, 14), m.metal, [0, 0.18, 0]);
+          for (const x of [-0.15, -0.05, 0.05, 0.15]) mesh("frost-shard", () => new THREE.ConeGeometry(0.045, 0.56 - Math.abs(x), 6), m.cyanGlow, [x, 0.49 + Math.abs(x), 0], [0, 0, x]);
+          group.userData.glow = { color: 0x76e8ff, intensity: 1.4, distance: 3.2 };
+          break;
+        case "lightning-plate":
+          box("expansion-base", [0.82, 0.06, 0.82], m.metal, [0, 0.03, 0]);
+          for (const radius of [0.14, 0.27, 0.36]) mesh("lightning-plate-coil", () => new THREE.TorusGeometry(radius, 0.022, 8, 24), radius === 0.27 ? m.cyanGlow : m.bronze, [0, 0.1, 0], [Math.PI / 2, 0, 0]);
+          for (const x of [-0.2, 0, 0.2]) segment("lightning-arc", [x - 0.08, 0.13, -0.23], [x + 0.08, 0.21, 0.23], 0.012, m.cyanGlow, 6);
+          group.userData.glow = { color: 0x64efff, intensity: 1.5, distance: 3.5 };
+          break;
+        case "poison-gas-grate":
+          box("expansion-base", [0.82, 0.06, 0.82], m.darkStone, [0, 0.03, 0]);
+          for (const x of [-0.3, -0.15, 0, 0.15, 0.3]) box("poison-grate-slat", [0.08, 0.05, 0.7], m.metal, [x, 0.09, 0]);
+          for (const [x, y, z] of [[-0.16, 0.25, 0], [0.12, 0.35, 0.08], [0, 0.48, -0.08]] as const) mesh("poison-gas-cloud", () => new THREE.SphereGeometry(0.11, 10, 8), m.acid, [x, y, z]);
+          group.userData.glow = { color: 0x7df264, intensity: 1.1, distance: 2.8 };
+          break;
+        case "sleep-gas-vent":
+          mesh("expansion-base", () => new THREE.CylinderGeometry(0.34, 0.38, 0.08, 20), m.metal, [0, 0.04, 0]);
+          for (let vent = 0; vent < 7; vent += 1) {
+            const angle = (vent / 7) * Math.PI * 2;
+            mesh("sleep-vent-hole", () => new THREE.CylinderGeometry(0.035, 0.035, 0.05, 10), m.black, [Math.sin(angle) * 0.22, 0.1, Math.cos(angle) * 0.22]);
+          }
+          for (const [x, y] of [[-0.12, 0.25], [0.1, 0.36], [0, 0.48]] as const) mesh("sleep-gas-cloud", () => new THREE.SphereGeometry(0.1, 10, 8), m.violetGlow, [x, y, 0]);
+          group.userData.glow = { color: 0xa778ff, intensity: 1.1, distance: 2.8 };
+          break;
+        case "teleportation-trap":
+          mesh("expansion-base", () => new THREE.CircleGeometry(0.4, 32), m.darkStone, [0, 0.06, 0], [-Math.PI / 2, 0, 0]);
+          for (const radius of [0.13, 0.25, 0.36]) mesh("teleportation-ring", () => new THREE.TorusGeometry(radius, 0.024, 8, 28), radius === 0.25 ? m.cyanGlow : m.violetGlow, [0, 0.1 + radius * 0.08, 0], [Math.PI / 2, 0, 0]);
+          for (const rotation of [0, Math.PI / 3, Math.PI * 2 / 3]) box("teleportation-glyph", [0.035, 0.02, 0.62], rotation === 0 ? m.cyanGlow : m.violetGlow, [0, 0.11, 0], [0, rotation, 0]);
+          group.userData.glow = { color: 0x8c6cff, intensity: 1.5, distance: 3.5 };
+          break;
+        case "polymorph-rune":
+          mesh("expansion-base", () => new THREE.CircleGeometry(0.4, 32), m.darkStone, [0, 0.06, 0], [-Math.PI / 2, 0, 0]);
+          mesh("polymorph-paw-pad", () => new THREE.SphereGeometry(0.13, 14, 10), m.violetGlow, [0, 0.12, -0.05], [0, 0, 0], [1.35, 0.18, 1]);
+          for (const [x, z] of [[-0.17, 0.15], [-0.06, 0.23], [0.06, 0.23], [0.17, 0.15]] as const) mesh("polymorph-paw-toe", () => new THREE.SphereGeometry(0.055, 10, 8), m.cyanGlow, [x, 0.12, z], [0, 0, 0], [1, 0.2, 1]);
+          break;
+        case "alarm-bell-tripwire":
+          for (const x of [-0.42, 0.42]) segment("alarm-post", [x, 0.02, 0], [x, 0.42, 0], 0.035, m.wood, 8);
+          segment("alarm-tripwire", [-0.42, 0.14, 0], [0.42, 0.14, 0], 0.009, m.silver, 6);
+          segment("bell-pull-cord", [0.42, 0.14, 0], [0.28, 0.52, 0], 0.012, m.leather, 7);
+          mesh("alarm-bell", () => new THREE.ConeGeometry(0.13, 0.22, 14), m.gold, [0.28, 0.58, 0], [Math.PI, 0, 0]);
+          mesh("bell-clapper", () => new THREE.SphereGeometry(0.035, 9, 7), m.bronze, [0.28, 0.46, 0]);
+          break;
+        case "mimic-floor-tile":
+          box("expansion-base", [0.84, 0.08, 0.84], m.darkStone, [0, 0.04, 0]);
+          box("mimic-floor-mouth", [0.7, 0.05, 0.22], m.black, [0, 0.12, -0.14]);
+          box("mimic-floor-lid", [0.72, 0.08, 0.36], m.stone, [0, 0.24, 0.18], [-0.38, 0, 0]);
+          for (const x of [-0.28, -0.14, 0, 0.14, 0.28]) mesh("mimic-floor-tooth", () => new THREE.ConeGeometry(0.035, 0.16, 5), m.bone, [x, 0.19, -0.19], [Math.PI, 0, 0]);
+          for (const x of [-0.2, 0.2]) mesh("mimic-floor-eye", () => new THREE.SphereGeometry(0.055, 10, 8), m.rubyGlow, [x, 0.3, 0.06]);
+          break;
       }
     } else if (asset.category === "pillars") {
       const square = archetype === "pier" || archetype === "support" || archetype === "braced" || archetype === "structural";
@@ -3802,6 +4754,34 @@ function createFeatureModel(
       distance: 5.8,
       height: 0.52,
     };
+  } else if (feature === "ritual-brazier") {
+    mesh(
+      "ritual-brazier-base",
+      () => new THREE.CylinderGeometry(0.3, 0.38, 0.16, 8),
+      m.darkStone,
+      [0, 0.08, 0],
+    );
+    for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      const x = Math.sin(angle) * 0.24;
+      const z = Math.cos(angle) * 0.24;
+      box("ritual-brazier-rune", [0.1, 0.035, 0.04], m.violetGlow, [x, 0.14, z], [0, angle, 0]);
+      segment("ritual-brazier-support", [x, 0.16, z], [x * 0.72, 0.42, z * 0.72], 0.025, m.bronze, 7);
+    }
+    mesh(
+      "ritual-brazier-bowl",
+      () => new THREE.SphereGeometry(0.26, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+      m.bronze,
+      [0, 0.47, 0],
+      [Math.PI, 0, 0],
+    );
+    const ritualFlame = mesh(
+      "ritual-brazier-flame",
+      () => new THREE.ConeGeometry(0.14, 0.42, 10),
+      m.violetGlow,
+      [0, 0.7, 0],
+    );
+    context.animations.push({ object: ritualFlame, kind: "flame", phase: index, baseY: 0.7 });
+    group.userData.glow = { color: 0x9b6dff, intensity: 2.2, distance: 4.6, flicker: true, height: 0.68 };
   } else if (feature === "brazier") {
     for (const x of [-0.16, 0.16]) {
       box("brazier-leg", [0.06, 0.28, 0.06], m.metal, [x, 0.15, 0]);
@@ -4021,7 +5001,11 @@ function createFeatureModel(
     mesh("acid-core", () => new THREE.CylinderGeometry(0.18, 0.18, 0.035, 16), m.acid, [0, 0.11, 0]);
     group.userData.glow = { color: 0x7de35f, intensity: 0.9, distance: 2.8 };
   } else if (EXPANSION_MODEL_BY_ID[feature as ExpansionProceduralModelId]) {
-    buildExpansionModel(feature as ExpansionProceduralModelId);
+    const expansionFeature = feature as ExpansionProceduralModelId;
+    buildExpansionModel(expansionFeature);
+    if (EXPANSION_MODEL_BY_ID[expansionFeature].category !== "traps") {
+      addExpansionSemanticDetails(expansionFeature);
+    }
   }
 
   const quality = FEATURE_MODEL_QUALITY[feature];
@@ -4045,17 +5029,50 @@ export function auditProceduralModelLibrary() {
     geometries: new Map<string, THREE.BufferGeometry>(),
     animations: [],
     lightCount: 0,
+    allowExternal: false,
   };
   const root = new THREE.Group();
+  const auditAppearance: TileFeatureConfig = {
+    biome: "stone",
+    hue: 0,
+    saturation: 100,
+    rotation: 0,
+    variation: 0,
+    variant: 0,
+  };
   const results = (Object.keys(FEATURE_MODEL_QUALITY) as ProceduralModelId[]).map(
     (modelId, modelIndex) => {
-      const model = createFeatureModel(modelId, context, modelIndex, undefined, "stone");
+      const model = createFeatureModel(
+        modelId,
+        context,
+        modelIndex,
+        auditAppearance,
+        "stone",
+      );
       root.add(model);
       let meshCount = 0;
       const materialColors = new Set<number>();
+      const geometryParts: string[] = [];
       model.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         meshCount += 1;
+        object.geometry.computeBoundingBox();
+        const geometrySize = object.geometry.boundingBox?.getSize(new THREE.Vector3());
+        const rounded = (value: number) => Math.round(value * 1000) / 1000;
+        geometryParts.push(
+          JSON.stringify({
+            name: object.name,
+            type: object.geometry.type,
+            size: geometrySize
+              ? [rounded(geometrySize.x), rounded(geometrySize.y), rounded(geometrySize.z)]
+              : [],
+            vertices: object.geometry.getAttribute("position")?.count ?? 0,
+            indices: object.geometry.index?.count ?? 0,
+            position: object.position.toArray().map(rounded),
+            quaternion: object.quaternion.toArray().map(rounded),
+            scale: object.scale.toArray().map(rounded),
+          }),
+        );
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {
           if (material instanceof THREE.MeshStandardMaterial) {
@@ -4069,8 +5086,10 @@ export function auditProceduralModelLibrary() {
       return {
         id: modelId,
         readableAs: FEATURE_MODEL_QUALITY[modelId].readableAs,
+        requiredParts: [...FEATURE_MODEL_QUALITY[modelId].requiredParts],
         meshCount,
         distinctMaterialColors: materialColors.size,
+        geometrySignature: geometryParts.sort().join("|"),
       };
     },
   );
@@ -4078,6 +5097,21 @@ export function auditProceduralModelLibrary() {
   root.userData.ownedGeometries = [...context.geometries.values()];
   disposeObjectTree(root);
   return results;
+}
+
+export function auditFeatureModelAssignments() {
+  return (Object.keys(FEATURE_MODEL_QUALITY) as ProceduralModelId[]).map((id) => {
+    const exactModel = runtimeModelSpec(String(id));
+    const expansion = EXPANSION_MODEL_BY_ID[id as ExpansionProceduralModelId];
+    return {
+      id: String(id),
+      renderer: exactModel ? ("external" as const) : ("procedural" as const),
+      modelName: exactModel?.sourceAssetLabel ?? FEATURE_MODEL_QUALITY[id].readableAs,
+      readableAs: FEATURE_MODEL_QUALITY[id].readableAs,
+      category: expansion?.category ?? "core",
+      archetype: expansion?.archetype ?? "bespoke-core",
+    };
+  });
 }
 
 function applyFeatureVariation(
@@ -4278,7 +5312,7 @@ function createTileOverlayRoot(
   return root;
 }
 
-function syncRoomPreviewRoot(
+function syncPlacementPreviewRoot(
   state: SceneState,
   floor: DungeonFloor,
   hoveredIndex: number | null,
@@ -4289,17 +5323,50 @@ function syncRoomPreviewRoot(
     disposeObjectTree(state.previewRoot);
     state.previewRoot = null;
   }
-  if (props.tool !== "room" || !props.roomPreview || hoveredIndex === null) return;
-  const preview = props.roomPreview;
+  if (hoveredIndex === null) return;
+  const isRoomPreview = props.tool === "room" && Boolean(props.roomPreview);
+  const isFeaturePreview =
+    Boolean(props.featurePreview) &&
+    ["feature", "lighting", "door", "connector", "dungeon-entrance", "dungeon-exit"].includes(
+      props.tool,
+    );
+  if (!isRoomPreview && !isFeaturePreview) return;
   const centerX = hoveredIndex % floor.width;
   const centerY = Math.floor(hoveredIndex / floor.width);
-  const startX = centerX - Math.floor(preview.width / 2);
-  const startY = centerY - Math.floor(preview.height / 2);
+  const preview = props.roomPreview;
+  const featurePreview = props.featurePreview;
+  const placement = snapshotFeaturePlacement(featurePreview);
+  const previewFootprint = featurePreview
+    ? rotatedFootprint(featurePreview.id, featurePreview.rotation)
+    : { width: preview?.width ?? 1, height: preview?.height ?? 1 };
+  const startX = centerX - Math.floor((previewFootprint.width - 1) / 2);
+  const startY = centerY - Math.floor((previewFootprint.height - 1) / 2);
   const cells: Array<{ x: number; y: number }> = [];
-  let valid = true;
-  for (let y = 0; y < preview.height; y += 1) {
-    for (let x = 0; x < preview.width; x += 1) {
-      if (!insidePreviewShape(x, y, preview.width, preview.height, preview.shape)) continue;
+  let valid = featurePreview
+    ? props.tool === "connector"
+      ? connectorPlacementIsValid(
+          floor,
+          hoveredIndex,
+          featurePreview.id as ConnectorKind,
+          true,
+          featurePreview.rotation,
+        )
+      : featurePlacementIsValid(
+          floor,
+          hoveredIndex,
+          featurePreview.id,
+          featurePreview.rotation,
+          featurePreview.kind,
+        )
+    : true;
+  for (let y = 0; y < previewFootprint.height; y += 1) {
+    for (let x = 0; x < previewFootprint.width; x += 1) {
+      if (
+        preview &&
+        !insidePreviewShape(x, y, previewFootprint.width, previewFootprint.height, preview.shape)
+      ) {
+        continue;
+      }
       const mapX = startX + x;
       const mapY = startY + y;
       cells.push({ x: mapX, y: mapY });
@@ -4307,7 +5374,11 @@ function syncRoomPreviewRoot(
     }
   }
   const root = new THREE.Group();
-  root.name = "Room placement preview";
+  root.name = featurePreview ? `${featurePreview.id} placement preview` : "Room placement preview";
+  if (placement) {
+    root.userData.featureId = placement.id;
+    root.userData.modelSource = placement.modelSource;
+  }
   const material = new THREE.MeshBasicMaterial({
     color: valid ? 0x52e4d6 : 0xff5f63,
     transparent: true,
@@ -4334,8 +5405,112 @@ function syncRoomPreviewRoot(
   mesh.instanceMatrix.needsUpdate = true;
   mesh.renderOrder = 18;
   root.add(mesh);
+  if (featurePreview && placement) {
+    const previewContext: FeatureBuildContext = {
+      materials: createFeatureMaterials(),
+      geometries: new Map(),
+      animations: [],
+      lightCount: 0,
+      allowExternal: true,
+      onAssetReady: state.requestAssetRebuild,
+    };
+    const anchorTile = floor.tiles[hoveredIndex];
+    const ghost = createFeatureModel(
+      placement.id as NonNullable<Tile["feature"]> | LightFeature,
+      previewContext,
+      hoveredIndex,
+      placement.appearance
+        ? {
+            ...placement.appearance,
+            variant: placementVariant(placement.id, hoveredIndex),
+            modelSource: placement.modelSource,
+          }
+        : {
+            biome: anchorTile?.biome ?? "stone",
+            hue: 0,
+            saturation: 100,
+            rotation: placement.rotation,
+            variation: 0,
+            variant: placementVariant(placement.id, hoveredIndex),
+            modelSource: placement.modelSource,
+          },
+      anchorTile?.biome ?? "stone",
+    );
+    ghost.position.set(
+      (tileWorldX(startX, floor.width) +
+        tileWorldX(startX + previewFootprint.width - 1, floor.width)) /
+        2,
+      anchorTile ? tileSurfaceY(anchorTile, state.groundHeight) + 0.02 : state.groundHeight,
+      (tileWorldZ(startY, floor.height) +
+        tileWorldZ(startY + previewFootprint.height - 1, floor.height)) /
+        2,
+    );
+    const automaticWallMount =
+      placement.id === "wall-mounted-dart-launcher"
+        ? wallSconceMountAngle(floor, hoveredIndex)
+        : undefined;
+    ghost.rotation.y =
+      automaticWallMount ?? THREE.MathUtils.degToRad(placement.rotation);
+    if (automaticWallMount !== undefined) {
+      ghost.position.x += Math.sin(automaticWallMount) * 0.19;
+      ghost.position.z += Math.cos(automaticWallMount) * 0.19;
+    }
+    const tint = new THREE.Color(valid ? 0x73fff0 : 0xff7075);
+    ghost.traverse((object) => {
+      const renderable = object as THREE.Object3D & {
+        material?: THREE.Material | THREE.Material[];
+      };
+      if (!renderable.material) return;
+      const materials = Array.isArray(renderable.material)
+        ? renderable.material
+        : [renderable.material];
+      const ghostMaterials = materials.map((source) => {
+        const material = source.clone();
+        material.transparent = true;
+        material.opacity = 0.48;
+        material.depthWrite = false;
+        if ("color" in material && material.color instanceof THREE.Color) {
+          material.color.lerp(tint, 0.42);
+        }
+        return material;
+      });
+      renderable.material = Array.isArray(renderable.material)
+        ? ghostMaterials
+        : ghostMaterials[0];
+      object.renderOrder = 19;
+    });
+    root.add(ghost);
+  }
   state.scene.add(root);
   state.previewRoot = root;
+}
+
+function clearPlacementPreviewRoot(state: SceneState) {
+  if (!state.previewRoot) return;
+  state.scene.remove(state.previewRoot);
+  disposeObjectTree(state.previewRoot);
+  state.previewRoot = null;
+}
+
+function syncMovePlacementPreviewRoot(
+  state: SceneState,
+  floor: DungeonFloor,
+  drag: MovePlacementDrag,
+  props: DungeonViewport3DProps,
+) {
+  const previewFloor = clearFeatureFootprints(
+    floor,
+    [drag.sourceAnchorIndex],
+    drag.layer,
+  );
+  syncPlacementPreviewRoot(state, previewFloor, drag.targetHit.index, {
+    ...props,
+    floor: previewFloor,
+    tool: CONNECTOR_PREVIEW_IDS.has(drag.placement.id)
+      ? "connector"
+      : "feature",
+    featurePreview: drag.placement,
+  });
 }
 
 function updateCamera(state: SceneState, delta: number) {
@@ -4641,7 +5816,9 @@ function disposeObjectTree(root: THREE.Object3D) {
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    if (renderable.geometry) geometries.add(renderable.geometry);
+    if (renderable.geometry && !object.userData.sharedExternalGeometry) {
+      geometries.add(renderable.geometry);
+    }
     if (Array.isArray(renderable.material)) {
       for (const material of renderable.material) materials.add(material);
     } else if (renderable.material) {
@@ -4655,8 +5832,10 @@ function disposeObjectTree(root: THREE.Object3D) {
     geometries.add(geometry);
   }
   for (const material of materials) {
-    for (const value of Object.values(material)) {
-      if (value instanceof THREE.Texture) textures.add(value);
+    if (!material.userData.retainTextures) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
     }
     material.dispose();
   }
@@ -4691,6 +5870,10 @@ function clampCameraTarget(target: THREE.Vector3, floor: DungeonFloor) {
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value));
+}
+
+export function normalizePlacementRotation(rotation: number) {
+  return ((Math.round(rotation / 15) * 15) % 360 + 360) % 360;
 }
 
 function smoothstep(value: number) {

@@ -1,0 +1,13 @@
+OpenGameArt CC0 asset selection
+
+The files in this directory were selected only from asset pages that identify
+the assets as Creative Commons Zero (CC0) 1.0:
+
+- Skulls and bones: https://opengameart.org/content/skulls-and-bones
+- LowPoly Crystals: https://opengameart.org/content/lowpoly-crystals
+
+CC0 1.0 legal text:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Retrieved 2026-07-11. See the repository-level THIRD_PARTY_ASSETS.md for the
+complete provenance record.
