@@ -1,0 +1,4533 @@
+{
+  "schemaVersion": 1,
+  "kind": "mythgrid-model-review",
+  "generatedAt": "2026-07-13T05:23:37.436Z",
+  "modelCount": 282,
+  "categories": [
+    "altars",
+    "connectors",
+    "crystals",
+    "decoration",
+    "furniture",
+    "gore",
+    "lighting",
+    "pillars",
+    "structures",
+    "traps",
+    "treasure"
+  ],
+  "models": [
+    {
+      "key": "object:ancestor-shrine",
+      "id": "ancestor-shrine",
+      "originalName": "Ancestor shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Ancestor shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:arcane-altar",
+      "id": "arcane-altar",
+      "originalName": "Arcane altar",
+      "rename": {
+        "enabled": false,
+        "value": "Arcane altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blood-moon-altar",
+      "id": "blood-moon-altar",
+      "originalName": "Blood-moon altar",
+      "rename": {
+        "enabled": false,
+        "value": "Blood-moon altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:celestial-altar",
+      "id": "celestial-altar",
+      "originalName": "Celestial altar",
+      "rename": {
+        "enabled": false,
+        "value": "Celestial altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:dragon-cult-altar",
+      "id": "dragon-cult-altar",
+      "originalName": "Dragon-cult altar",
+      "rename": {
+        "enabled": false,
+        "value": "Dragon-cult altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:earthen-monolith",
+      "id": "earthen-monolith",
+      "originalName": "Earthen monolith",
+      "rename": {
+        "enabled": false,
+        "value": "Earthen monolith"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:elemental-fire-shrine",
+      "id": "elemental-fire-shrine",
+      "originalName": "Elemental fire shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Elemental fire shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:fey-flower-shrine",
+      "id": "fey-flower-shrine",
+      "originalName": "Fey flower shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Fey flower shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:frozen-altar",
+      "id": "frozen-altar",
+      "originalName": "Frozen altar",
+      "rename": {
+        "enabled": false,
+        "value": "Frozen altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:harvest-shrine",
+      "id": "harvest-shrine",
+      "originalName": "Harvest shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Harvest shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:infernal-shrine",
+      "id": "infernal-shrine",
+      "originalName": "Infernal shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Infernal shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:moon-altar",
+      "id": "moon-altar",
+      "originalName": "Moon altar",
+      "rename": {
+        "enabled": false,
+        "value": "Moon altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:nature-shrine",
+      "id": "nature-shrine",
+      "originalName": "Nature shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Nature shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:necromantic-altar",
+      "id": "necromantic-altar",
+      "originalName": "Necromantic altar",
+      "rename": {
+        "enabled": false,
+        "value": "Necromantic altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:oath-stone",
+      "id": "oath-stone",
+      "originalName": "Oath stone",
+      "rename": {
+        "enabled": false,
+        "value": "Oath stone"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:plague-altar",
+      "id": "plague-altar",
+      "originalName": "Plague altar",
+      "rename": {
+        "enabled": false,
+        "value": "Plague altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:portal-dais",
+      "id": "portal-dais",
+      "originalName": "Portal dais",
+      "rename": {
+        "enabled": false,
+        "value": "Portal dais"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:prophecy-pool",
+      "id": "prophecy-pool",
+      "originalName": "Prophecy pool",
+      "rename": {
+        "enabled": false,
+        "value": "Prophecy pool"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:ritual-brazier",
+      "id": "ritual-brazier",
+      "originalName": "Ritual brazier",
+      "rename": {
+        "enabled": false,
+        "value": "Ritual brazier"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sacred-water-basin",
+      "id": "sacred-water-basin",
+      "originalName": "Sacred water basin",
+      "rename": {
+        "enabled": false,
+        "value": "Sacred water basin"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sacrificial-altar",
+      "id": "sacrificial-altar",
+      "originalName": "Sacrificial altar",
+      "rename": {
+        "enabled": false,
+        "value": "Sacrificial altar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:saints-reliquary-shrine",
+      "id": "saints-reliquary-shrine",
+      "originalName": "Saint's reliquary shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Saint's reliquary shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sea-god-shrine",
+      "id": "sea-god-shrine",
+      "originalName": "Sea-god shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Sea-god shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:serpent-shrine",
+      "id": "serpent-shrine",
+      "originalName": "Serpent shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Serpent shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:spider-god-altar",
+      "id": "spider-god-altar",
+      "originalName": "Spider-god altar",
+      "rename": {
+        "enabled": false,
+        "value": "Spider-god altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:altar",
+      "id": "altar",
+      "originalName": "Stone altar",
+      "rename": {
+        "enabled": false,
+        "value": "Stone altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sun-altar",
+      "id": "sun-altar",
+      "originalName": "Sun altar",
+      "rename": {
+        "enabled": false,
+        "value": "Sun altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:volcanic-forge-shrine",
+      "id": "volcanic-forge-shrine",
+      "originalName": "Volcanic forge shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Volcanic forge shrine"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:war-god-altar",
+      "id": "war-god-altar",
+      "originalName": "War-god altar",
+      "rename": {
+        "enabled": false,
+        "value": "War-god altar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wind-chime-shrine",
+      "id": "wind-chime-shrine",
+      "originalName": "Wind-chime shrine",
+      "rename": {
+        "enabled": false,
+        "value": "Wind-chime shrine"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "altars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "connector:hole",
+      "id": "hole",
+      "originalName": "Floor opening",
+      "rename": {
+        "enabled": false,
+        "value": "Floor opening"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "connector:ladder",
+      "id": "ladder",
+      "originalName": "Ladder",
+      "rename": {
+        "enabled": false,
+        "value": "Ladder"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "connector:portal",
+      "id": "portal",
+      "originalName": "Portal",
+      "rename": {
+        "enabled": false,
+        "value": "Portal"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "connector:stairs-down",
+      "id": "stairs-down",
+      "originalName": "Stairs down",
+      "rename": {
+        "enabled": false,
+        "value": "Stairs down"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "external",
+      "sourceLabel": "Long Stairs"
+    },
+    {
+      "key": "connector:stairs-up",
+      "id": "stairs-up",
+      "originalName": "Stairs up",
+      "rename": {
+        "enabled": false,
+        "value": "Stairs up"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "external",
+      "sourceLabel": "Modular Stairs"
+    },
+    {
+      "key": "connector:arch",
+      "id": "arch",
+      "originalName": "Stone arch",
+      "rename": {
+        "enabled": false,
+        "value": "Stone arch"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "connectors",
+      "renderer": "external",
+      "sourceLabel": "Stone Arch"
+    },
+    {
+      "key": "object:amethyst-fan",
+      "id": "amethyst-fan",
+      "originalName": "Amethyst fan",
+      "rename": {
+        "enabled": false,
+        "value": "Amethyst fan"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:geode",
+      "id": "geode",
+      "originalName": "Broken geode",
+      "rename": {
+        "enabled": false,
+        "value": "Broken geode"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-arch",
+      "id": "crystal-arch",
+      "originalName": "Crystal arch",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal arch"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-bridge",
+      "id": "crystal-bridge",
+      "originalName": "Crystal bridge",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal bridge"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-cage",
+      "id": "crystal-cage",
+      "originalName": "Crystal cage",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal cage"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal",
+      "id": "crystal",
+      "originalName": "Crystal cluster",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal cluster"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "external",
+      "sourceLabel": "Low-poly Crystal Cluster"
+    },
+    {
+      "key": "object:crystal-egg",
+      "id": "crystal-egg",
+      "originalName": "Crystal egg",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal egg"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-ring",
+      "id": "crystal-ring",
+      "originalName": "Crystal ring",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal ring"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-spire",
+      "id": "crystal-spire",
+      "originalName": "Crystal spire",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal spire"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-throne",
+      "id": "crystal-throne",
+      "originalName": "Crystal throne",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal throne"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-tree",
+      "id": "crystal-tree",
+      "originalName": "Crystal tree",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal tree"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystalline-stalactites",
+      "id": "crystalline-stalactites",
+      "originalName": "Crystalline stalactites",
+      "rename": {
+        "enabled": false,
+        "value": "Crystalline stalactites"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:emerald-growth",
+      "id": "emerald-growth",
+      "originalName": "Emerald growth",
+      "rename": {
+        "enabled": false,
+        "value": "Emerald growth"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:exposed-crystal-vein",
+      "id": "exposed-crystal-vein",
+      "originalName": "Exposed crystal vein",
+      "rename": {
+        "enabled": false,
+        "value": "Exposed crystal vein"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:fire-crystal",
+      "id": "fire-crystal",
+      "originalName": "Fire crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Fire crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:floating-crystal-formation",
+      "id": "floating-crystal-formation",
+      "originalName": "Floating crystal formation",
+      "rename": {
+        "enabled": false,
+        "value": "Floating crystal formation"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:ice-crystal-bloom",
+      "id": "ice-crystal-bloom",
+      "originalName": "Ice-crystal bloom",
+      "rename": {
+        "enabled": false,
+        "value": "Ice-crystal bloom"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:lightning-crystal",
+      "id": "lightning-crystal",
+      "originalName": "Lightning crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Lightning crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:moon-crystal",
+      "id": "moon-crystal",
+      "originalName": "Moon crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Moon crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:obsidian-shard-formation",
+      "id": "obsidian-shard-formation",
+      "originalName": "Obsidian shard formation",
+      "rename": {
+        "enabled": false,
+        "value": "Obsidian shard formation"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:opal-nodules",
+      "id": "opal-nodules",
+      "originalName": "Opal nodules",
+      "rename": {
+        "enabled": false,
+        "value": "Opal nodules"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:poison-crystal",
+      "id": "poison-crystal",
+      "originalName": "Poison crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Poison crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:quartz-garden",
+      "id": "quartz-garden",
+      "originalName": "Quartz garden",
+      "rename": {
+        "enabled": false,
+        "value": "Quartz garden"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:ruby-shard-cluster",
+      "id": "ruby-shard-cluster",
+      "originalName": "Ruby shard cluster",
+      "rename": {
+        "enabled": false,
+        "value": "Ruby shard cluster"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sapphire-needles",
+      "id": "sapphire-needles",
+      "originalName": "Sapphire needles",
+      "rename": {
+        "enabled": false,
+        "value": "Sapphire needles"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:shadow-crystal",
+      "id": "shadow-crystal",
+      "originalName": "Shadow crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Shadow crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:shattered-crystal-debris",
+      "id": "shattered-crystal-debris",
+      "originalName": "Shattered crystal debris",
+      "rename": {
+        "enabled": false,
+        "value": "Shattered crystal debris"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sun-crystal",
+      "id": "sun-crystal",
+      "originalName": "Sun crystal",
+      "rename": {
+        "enabled": false,
+        "value": "Sun crystal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:topaz-columns",
+      "id": "topaz-columns",
+      "originalName": "Topaz columns",
+      "rename": {
+        "enabled": false,
+        "value": "Topaz columns"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "crystals",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:barrel-cluster",
+      "id": "barrel-cluster",
+      "originalName": "Barrel cluster",
+      "rename": {
+        "enabled": false,
+        "value": "Barrel cluster"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Stacked Small Barrels"
+    },
+    {
+      "key": "object:broken-pottery",
+      "id": "broken-pottery",
+      "originalName": "Broken pottery",
+      "rename": {
+        "enabled": false,
+        "value": "Broken pottery"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Broken Vase Rubble"
+    },
+    {
+      "key": "object:coiled-rope",
+      "id": "coiled-rope",
+      "originalName": "Coiled rope",
+      "rename": {
+        "enabled": false,
+        "value": "Coiled rope"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Rope Coil"
+    },
+    {
+      "key": "object:statue",
+      "id": "statue",
+      "originalName": "Dungeon statue",
+      "rename": {
+        "enabled": false,
+        "value": "Dungeon statue"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:empty-floor-cage",
+      "id": "empty-floor-cage",
+      "originalName": "Empty floor cage",
+      "rename": {
+        "enabled": false,
+        "value": "Empty floor cage"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Empty Floor Cage"
+    },
+    {
+      "key": "object:fallen-masonry",
+      "id": "fallen-masonry",
+      "originalName": "Fallen masonry",
+      "rename": {
+        "enabled": false,
+        "value": "Fallen masonry"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Collapsed Masonry Rubble"
+    },
+    {
+      "key": "object:feast-spread",
+      "id": "feast-spread",
+      "originalName": "Feast spread",
+      "rename": {
+        "enabled": false,
+        "value": "Feast spread"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Prepared Feast Spread"
+    },
+    {
+      "key": "object:fountain",
+      "id": "fountain",
+      "originalName": "Fountain",
+      "rename": {
+        "enabled": false,
+        "value": "Fountain"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:framed-portrait",
+      "id": "framed-portrait",
+      "originalName": "Framed portrait",
+      "rename": {
+        "enabled": false,
+        "value": "Framed portrait"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:banner",
+      "id": "banner",
+      "originalName": "Hanging banner",
+      "rename": {
+        "enabled": false,
+        "value": "Hanging banner"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Hanging Red Banner"
+    },
+    {
+      "key": "object:hanging-cage",
+      "id": "hanging-cage",
+      "originalName": "Hanging cage",
+      "rename": {
+        "enabled": false,
+        "value": "Hanging cage"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:hanging-chains",
+      "id": "hanging-chains",
+      "originalName": "Hanging chains",
+      "rename": {
+        "enabled": false,
+        "value": "Hanging chains"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:heraldic-shield-display",
+      "id": "heraldic-shield-display",
+      "originalName": "Heraldic shield display",
+      "rename": {
+        "enabled": false,
+        "value": "Heraldic shield display"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:indoor-dungeon-tree",
+      "id": "indoor-dungeon-tree",
+      "originalName": "Indoor dungeon tree",
+      "rename": {
+        "enabled": false,
+        "value": "Indoor dungeon tree"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:iron-cauldron",
+      "id": "iron-cauldron",
+      "originalName": "Iron cauldron",
+      "rename": {
+        "enabled": false,
+        "value": "Iron cauldron"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Iron Cauldron"
+    },
+    {
+      "key": "object:melted-wax-arrangement",
+      "id": "melted-wax-arrangement",
+      "originalName": "Melted wax arrangement",
+      "rename": {
+        "enabled": false,
+        "value": "Melted wax arrangement"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Melted Candle Wax"
+    },
+    {
+      "key": "object:mounted-monster-head",
+      "id": "mounted-monster-head",
+      "originalName": "Mounted monster head",
+      "rename": {
+        "enabled": false,
+        "value": "Mounted monster head"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:mounted-weapon-display",
+      "id": "mounted-weapon-display",
+      "originalName": "Mounted weapon display",
+      "rename": {
+        "enabled": false,
+        "value": "Mounted weapon display"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Gold Sword and Shield Display"
+    },
+    {
+      "key": "object:mushrooms",
+      "id": "mushrooms",
+      "originalName": "Mushroom patch",
+      "rename": {
+        "enabled": false,
+        "value": "Mushroom patch"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:notice-board",
+      "id": "notice-board",
+      "originalName": "Notice board",
+      "rename": {
+        "enabled": false,
+        "value": "Notice board"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:root-arch",
+      "id": "root-arch",
+      "originalName": "Root arch",
+      "rename": {
+        "enabled": false,
+        "value": "Root arch"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:rubble-pile",
+      "id": "rubble-pile",
+      "originalName": "Rubble pile",
+      "rename": {
+        "enabled": false,
+        "value": "Rubble pile"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Large Rubble Pile"
+    },
+    {
+      "key": "object:scattered-books-and-papers",
+      "id": "scattered-books-and-papers",
+      "originalName": "Scattered books and papers",
+      "rename": {
+        "enabled": false,
+        "value": "Scattered books and papers"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Scattered Book Groups"
+    },
+    {
+      "key": "object:scattered-tools",
+      "id": "scattered-tools",
+      "originalName": "Scattered tools",
+      "rename": {
+        "enabled": false,
+        "value": "Scattered tools"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bridge",
+      "id": "bridge",
+      "originalName": "Short bridge",
+      "rename": {
+        "enabled": false,
+        "value": "Short bridge"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:spider-web-cluster",
+      "id": "spider-web-cluster",
+      "originalName": "Spider-web cluster",
+      "rename": {
+        "enabled": false,
+        "value": "Spider-web cluster"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "external",
+      "sourceLabel": "Cobweb Cluster"
+    },
+    {
+      "key": "object:supply-sacks",
+      "id": "supply-sacks",
+      "originalName": "Supply sacks",
+      "rename": {
+        "enabled": false,
+        "value": "Supply sacks"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:urns",
+      "id": "urns",
+      "originalName": "Urns",
+      "rename": {
+        "enabled": false,
+        "value": "Urns"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wall-map",
+      "id": "wall-map",
+      "originalName": "Wall map",
+      "rename": {
+        "enabled": false,
+        "value": "Wall map"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wall-shackles",
+      "id": "wall-shackles",
+      "originalName": "Wall shackles",
+      "rename": {
+        "enabled": false,
+        "value": "Wall shackles"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wall-tapestry",
+      "id": "wall-tapestry",
+      "originalName": "Wall tapestry",
+      "rename": {
+        "enabled": false,
+        "value": "Wall tapestry"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "decoration",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:alchemist-workbench",
+      "id": "alchemist-workbench",
+      "originalName": "Alchemist workbench",
+      "rename": {
+        "enabled": false,
+        "value": "Alchemist workbench"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Workbench with Bottles"
+    },
+    {
+      "key": "object:apothecary-shelf",
+      "id": "apothecary-shelf",
+      "originalName": "Apothecary shelf",
+      "rename": {
+        "enabled": false,
+        "value": "Apothecary shelf"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Bottle Shelf"
+    },
+    {
+      "key": "object:bookcase",
+      "id": "bookcase",
+      "originalName": "Bookcase",
+      "rename": {
+        "enabled": false,
+        "value": "Bookcase"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Bookcase"
+    },
+    {
+      "key": "object:bunk-bed",
+      "id": "bunk-bed",
+      "originalName": "Bunk bed",
+      "rename": {
+        "enabled": false,
+        "value": "Bunk bed"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:campaign-map-table",
+      "id": "campaign-map-table",
+      "originalName": "Campaign map table",
+      "rename": {
+        "enabled": false,
+        "value": "Campaign map table"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:canopy-bed",
+      "id": "canopy-bed",
+      "originalName": "Canopy bed",
+      "rename": {
+        "enabled": false,
+        "value": "Canopy bed"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:chest-of-drawers",
+      "id": "chest-of-drawers",
+      "originalName": "Chest of drawers",
+      "rename": {
+        "enabled": false,
+        "value": "Chest of drawers"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:folding-privacy-screen",
+      "id": "folding-privacy-screen",
+      "originalName": "Folding privacy screen",
+      "rename": {
+        "enabled": false,
+        "value": "Folding privacy screen"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:high-backed-chair",
+      "id": "high-backed-chair",
+      "originalName": "High-backed chair",
+      "rename": {
+        "enabled": false,
+        "value": "High-backed chair"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:interrogation-table",
+      "id": "interrogation-table",
+      "originalName": "Interrogation table",
+      "rename": {
+        "enabled": false,
+        "value": "Interrogation table"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:jailers-desk",
+      "id": "jailers-desk",
+      "originalName": "Jailer's desk",
+      "rename": {
+        "enabled": false,
+        "value": "Jailer's desk"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:long-banquet-table",
+      "id": "long-banquet-table",
+      "originalName": "Long banquet table",
+      "rename": {
+        "enabled": false,
+        "value": "Long banquet table"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Decorated Long Table"
+    },
+    {
+      "key": "object:reading-lectern",
+      "id": "reading-lectern",
+      "originalName": "Reading lectern",
+      "rename": {
+        "enabled": false,
+        "value": "Reading lectern"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Book Stand"
+    },
+    {
+      "key": "object:rolled-bedroll",
+      "id": "rolled-bedroll",
+      "originalName": "Rolled bedroll",
+      "rename": {
+        "enabled": false,
+        "value": "Rolled bedroll"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:cot",
+      "id": "cot",
+      "originalName": "Rough cot",
+      "rename": {
+        "enabled": false,
+        "value": "Rough cot"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:round-feast-table",
+      "id": "round-feast-table",
+      "originalName": "Round feast table",
+      "rename": {
+        "enabled": false,
+        "value": "Round feast table"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:scroll-rack",
+      "id": "scroll-rack",
+      "originalName": "Scroll rack",
+      "rename": {
+        "enabled": false,
+        "value": "Scroll rack"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:simple-dining-chair",
+      "id": "simple-dining-chair",
+      "originalName": "Simple dining chair",
+      "rename": {
+        "enabled": false,
+        "value": "Simple dining chair"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Dining Chair"
+    },
+    {
+      "key": "object:standing-wardrobe",
+      "id": "standing-wardrobe",
+      "originalName": "Standing wardrobe",
+      "rename": {
+        "enabled": false,
+        "value": "Standing wardrobe"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:stone-table",
+      "id": "stone-table",
+      "originalName": "Stone table",
+      "rename": {
+        "enabled": false,
+        "value": "Stone table"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:storage-cabinet",
+      "id": "storage-cabinet",
+      "originalName": "Storage cabinet",
+      "rename": {
+        "enabled": false,
+        "value": "Storage cabinet"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Cabinet"
+    },
+    {
+      "key": "object:temple-pew",
+      "id": "temple-pew",
+      "originalName": "Temple pew",
+      "rename": {
+        "enabled": false,
+        "value": "Temple pew"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:three-legged-stool",
+      "id": "three-legged-stool",
+      "originalName": "Three-legged stool",
+      "rename": {
+        "enabled": false,
+        "value": "Three-legged stool"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:throne",
+      "id": "throne",
+      "originalName": "Throne",
+      "rename": {
+        "enabled": false,
+        "value": "Throne"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:torture-rack",
+      "id": "torture-rack",
+      "originalName": "Torture rack",
+      "rename": {
+        "enabled": false,
+        "value": "Torture rack"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:upholstered-armchair",
+      "id": "upholstered-armchair",
+      "originalName": "Upholstered armchair",
+      "rename": {
+        "enabled": false,
+        "value": "Upholstered armchair"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:washbasin-stand",
+      "id": "washbasin-stand",
+      "originalName": "Washbasin stand",
+      "rename": {
+        "enabled": false,
+        "value": "Washbasin stand"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:weapon-cleaning-bench",
+      "id": "weapon-cleaning-bench",
+      "originalName": "Weapon-cleaning bench",
+      "rename": {
+        "enabled": false,
+        "value": "Weapon-cleaning bench"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wooden-bench",
+      "id": "wooden-bench",
+      "originalName": "Wooden bench",
+      "rename": {
+        "enabled": false,
+        "value": "Wooden bench"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "external",
+      "sourceLabel": "Bench"
+    },
+    {
+      "key": "object:writing-desk",
+      "id": "writing-desk",
+      "originalName": "Writing desk",
+      "rename": {
+        "enabled": false,
+        "value": "Writing desk"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "furniture",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:animal-carcass",
+      "id": "animal-carcass",
+      "originalName": "Animal carcass",
+      "rename": {
+        "enabled": false,
+        "value": "Animal carcass"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:arterial-spray-decal",
+      "id": "arterial-spray-decal",
+      "originalName": "Arterial spray decal",
+      "rename": {
+        "enabled": false,
+        "value": "Arterial spray decal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blood-pool",
+      "id": "blood-pool",
+      "originalName": "Blood pool",
+      "rename": {
+        "enabled": false,
+        "value": "Blood pool"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blood-ritual-circle",
+      "id": "blood-ritual-circle",
+      "originalName": "Blood ritual circle",
+      "rename": {
+        "enabled": false,
+        "value": "Blood ritual circle"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blood-trail",
+      "id": "blood-trail",
+      "originalName": "Blood trail",
+      "rename": {
+        "enabled": false,
+        "value": "Blood trail"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blood-splatter-decal",
+      "id": "blood-splatter-decal",
+      "originalName": "Blood-splatter decal",
+      "rename": {
+        "enabled": false,
+        "value": "Blood-splatter decal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bloody-footprints",
+      "id": "bloody-footprints",
+      "originalName": "Bloody footprints",
+      "rename": {
+        "enabled": false,
+        "value": "Bloody footprints"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bloody-handprints",
+      "id": "bloody-handprints",
+      "originalName": "Bloody handprints",
+      "rename": {
+        "enabled": false,
+        "value": "Bloody handprints"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:body-drag-marks",
+      "id": "body-drag-marks",
+      "originalName": "Body-drag marks",
+      "rename": {
+        "enabled": false,
+        "value": "Body-drag marks"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bone-pile",
+      "id": "bone-pile",
+      "originalName": "Bone pile",
+      "rename": {
+        "enabled": false,
+        "value": "Bone pile"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "external",
+      "sourceLabel": "Scattered Bones"
+    },
+    {
+      "key": "object:burned-remains",
+      "id": "burned-remains",
+      "originalName": "Burned remains",
+      "rename": {
+        "enabled": false,
+        "value": "Burned remains"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:butcher-hook-array",
+      "id": "butcher-hook-array",
+      "originalName": "Butcher-hook array",
+      "rename": {
+        "enabled": false,
+        "value": "Butcher-hook array"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:chained-corpse",
+      "id": "chained-corpse",
+      "originalName": "Chained corpse",
+      "rename": {
+        "enabled": false,
+        "value": "Chained corpse"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:cocooned-victim",
+      "id": "cocooned-victim",
+      "originalName": "Cocooned victim",
+      "rename": {
+        "enabled": false,
+        "value": "Cocooned victim"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:decomposed-body",
+      "id": "decomposed-body",
+      "originalName": "Decomposed body",
+      "rename": {
+        "enabled": false,
+        "value": "Decomposed body"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:fallen-adventurer-remains",
+      "id": "fallen-adventurer-remains",
+      "originalName": "Fallen adventurer remains",
+      "rename": {
+        "enabled": false,
+        "value": "Fallen adventurer remains"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:corpse",
+      "id": "corpse",
+      "originalName": "Fallen body",
+      "rename": {
+        "enabled": false,
+        "value": "Fallen body"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:frozen-remains",
+      "id": "frozen-remains",
+      "originalName": "Frozen remains",
+      "rename": {
+        "enabled": false,
+        "value": "Frozen remains"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:gore-streaked-wall-decal",
+      "id": "gore-streaked-wall-decal",
+      "originalName": "Gore-streaked wall decal",
+      "rename": {
+        "enabled": false,
+        "value": "Gore-streaked wall decal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:hanging-body",
+      "id": "hanging-body",
+      "originalName": "Hanging body",
+      "rename": {
+        "enabled": false,
+        "value": "Hanging body"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:impaled-corpse",
+      "id": "impaled-corpse",
+      "originalName": "Impaled corpse",
+      "rename": {
+        "enabled": false,
+        "value": "Impaled corpse"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:lined-up-skulls",
+      "id": "lined-up-skulls",
+      "originalName": "Lined-up skulls",
+      "rename": {
+        "enabled": false,
+        "value": "Lined-up skulls"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "external",
+      "sourceLabel": "Two Skull Models"
+    },
+    {
+      "key": "object:monster-carcass",
+      "id": "monster-carcass",
+      "originalName": "Monster carcass",
+      "rename": {
+        "enabled": false,
+        "value": "Monster carcass"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:mummified-body",
+      "id": "mummified-body",
+      "originalName": "Mummified body",
+      "rename": {
+        "enabled": false,
+        "value": "Mummified body"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:organ-heap",
+      "id": "organ-heap",
+      "originalName": "Organ heap",
+      "rename": {
+        "enabled": false,
+        "value": "Organ heap"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:scattered-ribcages",
+      "id": "scattered-ribcages",
+      "originalName": "Scattered ribcages",
+      "rename": {
+        "enabled": false,
+        "value": "Scattered ribcages"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:severed-arm",
+      "id": "severed-arm",
+      "originalName": "Severed arm",
+      "rename": {
+        "enabled": false,
+        "value": "Severed arm"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:severed-head",
+      "id": "severed-head",
+      "originalName": "Severed head",
+      "rename": {
+        "enabled": false,
+        "value": "Severed head"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:severed-legs",
+      "id": "severed-legs",
+      "originalName": "Severed legs",
+      "rename": {
+        "enabled": false,
+        "value": "Severed legs"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:skeleton",
+      "id": "skeleton",
+      "originalName": "Skeleton",
+      "rename": {
+        "enabled": false,
+        "value": "Skeleton"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "gore",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:arcane-beacon-obelisk",
+      "id": "arcane-beacon-obelisk",
+      "originalName": "Arcane beacon obelisk",
+      "rename": {
+        "enabled": false,
+        "value": "Arcane beacon obelisk"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:magic-orb",
+      "id": "magic-orb",
+      "originalName": "Arcane orb",
+      "rename": {
+        "enabled": false,
+        "value": "Arcane orb"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:bioluminescent-flower",
+      "id": "bioluminescent-flower",
+      "originalName": "Bioluminescent flower",
+      "rename": {
+        "enabled": false,
+        "value": "Bioluminescent flower"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:bone-chandelier",
+      "id": "bone-chandelier",
+      "originalName": "Bone chandelier",
+      "rename": {
+        "enabled": false,
+        "value": "Bone chandelier"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:brazier",
+      "id": "brazier",
+      "originalName": "Brazier",
+      "rename": {
+        "enabled": false,
+        "value": "Brazier"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:campfire",
+      "id": "campfire",
+      "originalName": "Campfire",
+      "rename": {
+        "enabled": false,
+        "value": "Campfire"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Wood Fire"
+    },
+    {
+      "key": "light:candelabra",
+      "id": "candelabra",
+      "originalName": "Candelabra",
+      "rename": {
+        "enabled": false,
+        "value": "Candelabra"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Triple Candlestick"
+    },
+    {
+      "key": "light:ceiling-rune-light",
+      "id": "ceiling-rune-light",
+      "originalName": "Ceiling rune light",
+      "rename": {
+        "enabled": false,
+        "value": "Ceiling rune light"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:coal-ember-mound",
+      "id": "coal-ember-mound",
+      "originalName": "Coal ember mound",
+      "rename": {
+        "enabled": false,
+        "value": "Coal ember mound"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:crystal-chandelier",
+      "id": "crystal-chandelier",
+      "originalName": "Crystal chandelier",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal chandelier"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:crystal-lamp",
+      "id": "crystal-lamp",
+      "originalName": "Crystal lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal lamp"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:dwarven-forge-lamp",
+      "id": "dwarven-forge-lamp",
+      "originalName": "Dwarven forge lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Dwarven forge lamp"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:floating-candle-cluster",
+      "id": "floating-candle-cluster",
+      "originalName": "Floating candle cluster",
+      "rename": {
+        "enabled": false,
+        "value": "Floating candle cluster"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:floor-candle-row",
+      "id": "floor-candle-row",
+      "originalName": "Floor candle row",
+      "rename": {
+        "enabled": false,
+        "value": "Floor candle row"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Floor Candle Row"
+    },
+    {
+      "key": "light:focused-magical-light-beam",
+      "id": "focused-magical-light-beam",
+      "originalName": "Focused magical light beam",
+      "rename": {
+        "enabled": false,
+        "value": "Focused magical light beam"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:forge-hearth",
+      "id": "forge-hearth",
+      "originalName": "Forge hearth",
+      "rename": {
+        "enabled": false,
+        "value": "Forge hearth"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:foxfire-jar",
+      "id": "foxfire-jar",
+      "originalName": "Foxfire jar",
+      "rename": {
+        "enabled": false,
+        "value": "Foxfire jar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:glowing-fungus-lantern",
+      "id": "glowing-fungus-lantern",
+      "originalName": "Glowing fungus lantern",
+      "rename": {
+        "enabled": false,
+        "value": "Glowing fungus lantern"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:glowing-skull-lamp",
+      "id": "glowing-skull-lamp",
+      "originalName": "Glowing skull lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Glowing skull lamp"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:glowing-wall-glyph",
+      "id": "glowing-wall-glyph",
+      "originalName": "Glowing wall glyph",
+      "rename": {
+        "enabled": false,
+        "value": "Glowing wall glyph"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:hanging-candle-wheel",
+      "id": "hanging-candle-wheel",
+      "originalName": "Hanging candle wheel",
+      "rename": {
+        "enabled": false,
+        "value": "Hanging candle wheel"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:hooded-miner-lamp",
+      "id": "hooded-miner-lamp",
+      "originalName": "Hooded miner lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Hooded miner lamp"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:iron-chandelier",
+      "id": "iron-chandelier",
+      "originalName": "Iron chandelier",
+      "rename": {
+        "enabled": false,
+        "value": "Iron chandelier"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Iron Chandelier"
+    },
+    {
+      "key": "light:lantern",
+      "id": "lantern",
+      "originalName": "Lantern",
+      "rename": {
+        "enabled": false,
+        "value": "Lantern"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:lava-glass-lamp",
+      "id": "lava-glass-lamp",
+      "originalName": "Lava-glass lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Lava-glass lamp"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:lightning-coil-lamp",
+      "id": "lightning-coil-lamp",
+      "originalName": "Lightning-coil lamp",
+      "rename": {
+        "enabled": false,
+        "value": "Lightning-coil lamp"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:rune-floor-light",
+      "id": "rune-floor-light",
+      "originalName": "Rune floor light",
+      "rename": {
+        "enabled": false,
+        "value": "Rune floor light"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:soul-flame-pedestal",
+      "id": "soul-flame-pedestal",
+      "originalName": "Soul-flame pedestal",
+      "rename": {
+        "enabled": false,
+        "value": "Soul-flame pedestal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:stained-glass-lightbox",
+      "id": "stained-glass-lightbox",
+      "originalName": "Stained-glass lightbox",
+      "rename": {
+        "enabled": false,
+        "value": "Stained-glass lightbox"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:stone-fireplace",
+      "id": "stone-fireplace",
+      "originalName": "Stone fireplace",
+      "rename": {
+        "enabled": false,
+        "value": "Stone fireplace"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "light:torch",
+      "id": "torch",
+      "originalName": "Torch",
+      "rename": {
+        "enabled": false,
+        "value": "Torch"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Lit Torch"
+    },
+    {
+      "key": "light:wall-sconce",
+      "id": "wall-sconce",
+      "originalName": "Wall sconce",
+      "rename": {
+        "enabled": false,
+        "value": "Wall sconce"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "external",
+      "sourceLabel": "Mounted Lit Torch"
+    },
+    {
+      "key": "light:will-o-wisp",
+      "id": "will-o-wisp",
+      "originalName": "Will-o'-wisp",
+      "rename": {
+        "enabled": false,
+        "value": "Will-o'-wisp"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "lighting",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bone-column",
+      "id": "bone-column",
+      "originalName": "Bone column",
+      "rename": {
+        "enabled": false,
+        "value": "Bone column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:broken-pillar",
+      "id": "broken-pillar",
+      "originalName": "Broken pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Broken pillar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bronze-gearwork-column",
+      "id": "bronze-gearwork-column",
+      "originalName": "Bronze gearwork column",
+      "rename": {
+        "enabled": false,
+        "value": "Bronze gearwork column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:carved-column",
+      "id": "carved-column",
+      "originalName": "Carved column",
+      "rename": {
+        "enabled": false,
+        "value": "Carved column"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "external",
+      "sourceLabel": "Decorated Carved Pillar"
+    },
+    {
+      "key": "object:chain-wrapped-column",
+      "id": "chain-wrapped-column",
+      "originalName": "Chain-wrapped column",
+      "rename": {
+        "enabled": false,
+        "value": "Chain-wrapped column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crystal-pillar",
+      "id": "crystal-pillar",
+      "originalName": "Crystal pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Crystal pillar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:dragon-wrapped-column",
+      "id": "dragon-wrapped-column",
+      "originalName": "Dragon-wrapped column",
+      "rename": {
+        "enabled": false,
+        "value": "Dragon-wrapped column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:flesh-and-eye-column",
+      "id": "flesh-and-eye-column",
+      "originalName": "Flesh-and-eye column",
+      "rename": {
+        "enabled": false,
+        "value": "Flesh-and-eye column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:floating-segmented-pillar",
+      "id": "floating-segmented-pillar",
+      "originalName": "Floating segmented pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Floating segmented pillar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:fluted-marble-column",
+      "id": "fluted-marble-column",
+      "originalName": "Fluted marble column",
+      "rename": {
+        "enabled": false,
+        "value": "Fluted marble column"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "external",
+      "sourceLabel": "Fluted Stone Column"
+    },
+    {
+      "key": "object:frozen-ice-column",
+      "id": "frozen-ice-column",
+      "originalName": "Frozen ice column",
+      "rename": {
+        "enabled": false,
+        "value": "Frozen ice column"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:gargoyle-column",
+      "id": "gargoyle-column",
+      "originalName": "Gargoyle column",
+      "rename": {
+        "enabled": false,
+        "value": "Gargoyle column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:glyph-covered-obelisk",
+      "id": "glyph-covered-obelisk",
+      "originalName": "Glyph-covered obelisk",
+      "rename": {
+        "enabled": false,
+        "value": "Glyph-covered obelisk"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:iron-structural-column",
+      "id": "iron-structural-column",
+      "originalName": "Iron structural column",
+      "rename": {
+        "enabled": false,
+        "value": "Iron structural column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:lava-veined-column",
+      "id": "lava-veined-column",
+      "originalName": "Lava-veined column",
+      "rename": {
+        "enabled": false,
+        "value": "Lava-veined column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:magical-water-column",
+      "id": "magical-water-column",
+      "originalName": "Magical water column",
+      "rename": {
+        "enabled": false,
+        "value": "Magical water column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:mosaic-tiled-column",
+      "id": "mosaic-tiled-column",
+      "originalName": "Mosaic-tiled column",
+      "rename": {
+        "enabled": false,
+        "value": "Mosaic-tiled column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:mushroom-cap-pillar",
+      "id": "mushroom-cap-pillar",
+      "originalName": "Mushroom-cap pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Mushroom-cap pillar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:obsidian-blade-pillar",
+      "id": "obsidian-blade-pillar",
+      "originalName": "Obsidian blade pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Obsidian blade pillar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:prison-cage-column",
+      "id": "prison-cage-column",
+      "originalName": "Prison-cage column",
+      "rename": {
+        "enabled": false,
+        "value": "Prison-cage column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:root-grown-pillar",
+      "id": "root-grown-pillar",
+      "originalName": "Root-grown pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Root-grown pillar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:serpent-coiled-column",
+      "id": "serpent-coiled-column",
+      "originalName": "Serpent-coiled column",
+      "rename": {
+        "enabled": false,
+        "value": "Serpent-coiled column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:square-masonry-pier",
+      "id": "square-masonry-pier",
+      "originalName": "Square masonry pier",
+      "rename": {
+        "enabled": false,
+        "value": "Square masonry pier"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "external",
+      "sourceLabel": "Square Masonry Column"
+    },
+    {
+      "key": "object:statue-topped-column",
+      "id": "statue-topped-column",
+      "originalName": "Statue-topped column",
+      "rename": {
+        "enabled": false,
+        "value": "Statue-topped column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:pillar",
+      "id": "pillar",
+      "originalName": "Stone pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Stone pillar"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "external",
+      "sourceLabel": "Stone Pillar"
+    },
+    {
+      "key": "object:timber-braced-support",
+      "id": "timber-braced-support",
+      "originalName": "Timber-braced support",
+      "rename": {
+        "enabled": false,
+        "value": "Timber-braced support"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:torch-bearing-column",
+      "id": "torch-bearing-column",
+      "originalName": "Torch-bearing column",
+      "rename": {
+        "enabled": false,
+        "value": "Torch-bearing column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:twisted-marble-column",
+      "id": "twisted-marble-column",
+      "originalName": "Twisted marble column",
+      "rename": {
+        "enabled": false,
+        "value": "Twisted marble column"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:vine-covered-pillar",
+      "id": "vine-covered-pillar",
+      "originalName": "Vine-covered pillar",
+      "rename": {
+        "enabled": false,
+        "value": "Vine-covered pillar"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wooden-support-post",
+      "id": "wooden-support-post",
+      "originalName": "Wooden support post",
+      "rename": {
+        "enabled": false,
+        "value": "Wooden support post"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "pillars",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "structure:door",
+      "id": "door",
+      "originalName": "Door",
+      "rename": {
+        "enabled": false,
+        "value": "Door"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "structures",
+      "renderer": "external",
+      "sourceLabel": "Arch Door"
+    },
+    {
+      "key": "structure:dungeon-entrance",
+      "id": "dungeon-entrance",
+      "originalName": "Dungeon entrance",
+      "rename": {
+        "enabled": false,
+        "value": "Dungeon entrance"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "structures",
+      "renderer": "external",
+      "sourceLabel": "Doorway and Wide Stairs"
+    },
+    {
+      "key": "structure:dungeon-exit",
+      "id": "dungeon-exit",
+      "originalName": "Dungeon exit",
+      "rename": {
+        "enabled": false,
+        "value": "Dungeon exit"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "structures",
+      "renderer": "external",
+      "sourceLabel": "Arched Exit and Walled Stairs"
+    },
+    {
+      "key": "object:acid-vent",
+      "id": "acid-vent",
+      "originalName": "Acid vent",
+      "rename": {
+        "enabled": false,
+        "value": "Acid vent"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:alarm-bell-tripwire",
+      "id": "alarm-bell-tripwire",
+      "originalName": "Alarm-bell tripwire",
+      "rename": {
+        "enabled": false,
+        "value": "Tripwire"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:bear-trap",
+      "id": "bear-trap",
+      "originalName": "Bear trap",
+      "rename": {
+        "enabled": false,
+        "value": "Bear trap"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:blade-trap",
+      "id": "blade-trap",
+      "originalName": "Blade trap",
+      "rename": {
+        "enabled": false,
+        "value": "Blade trap"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:collapsing-floor-section",
+      "id": "collapsing-floor-section",
+      "originalName": "Collapsing floor section",
+      "rename": {
+        "enabled": false,
+        "value": "Collapsing floor section"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:concealed-pitfall-cover",
+      "id": "concealed-pitfall-cover",
+      "originalName": "Concealed pitfall cover",
+      "rename": {
+        "enabled": false,
+        "value": "Concealed pitfall cover"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crossbow-turret",
+      "id": "crossbow-turret",
+      "originalName": "Crossbow turret",
+      "rename": {
+        "enabled": false,
+        "value": "Crossbow turret"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crushing-ceiling",
+      "id": "crushing-ceiling",
+      "originalName": "Crushing ceiling",
+      "rename": {
+        "enabled": false,
+        "value": "Crushing ceiling"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:crushing-walls",
+      "id": "crushing-walls",
+      "originalName": "Crushing walls",
+      "rename": {
+        "enabled": false,
+        "value": "Crushing walls"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:falling-net",
+      "id": "falling-net",
+      "originalName": "Falling net",
+      "rename": {
+        "enabled": false,
+        "value": "Falling net"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:falling-stone-block",
+      "id": "falling-stone-block",
+      "originalName": "Falling stone block",
+      "rename": {
+        "enabled": false,
+        "value": "Falling stone block"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": true,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:flame-jet",
+      "id": "flame-jet",
+      "originalName": "Flame jet",
+      "rename": {
+        "enabled": false,
+        "value": "Flame jet"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:frost-jet",
+      "id": "frost-jet",
+      "originalName": "Frost jet",
+      "rename": {
+        "enabled": false,
+        "value": "Frost jet"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:lightning-plate",
+      "id": "lightning-plate",
+      "originalName": "Lightning plate",
+      "rename": {
+        "enabled": false,
+        "value": "Lightning plate"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:mimic-floor-tile",
+      "id": "mimic-floor-tile",
+      "originalName": "Mimic floor tile",
+      "rename": {
+        "enabled": false,
+        "value": "Mimic floor tile"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:open-pit",
+      "id": "open-pit",
+      "originalName": "Open pit",
+      "rename": {
+        "enabled": false,
+        "value": "Open pit"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "external",
+      "sourceLabel": "Open Empty Trap Pit"
+    },
+    {
+      "key": "object:pendulum-axe",
+      "id": "pendulum-axe",
+      "originalName": "Pendulum axe",
+      "rename": {
+        "enabled": false,
+        "value": "Pendulum axe"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:poison-gas-grate",
+      "id": "poison-gas-grate",
+      "originalName": "Poison-gas grate",
+      "rename": {
+        "enabled": false,
+        "value": "Poison-gas grate"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "external",
+      "sourceLabel": "Open Floor Grate"
+    },
+    {
+      "key": "object:poison-needle-lock",
+      "id": "poison-needle-lock",
+      "originalName": "Poison-needle lock",
+      "rename": {
+        "enabled": false,
+        "value": "Poison-needle lock"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:polymorph-rune",
+      "id": "polymorph-rune",
+      "originalName": "Polymorph rune",
+      "rename": {
+        "enabled": false,
+        "value": "Polymorph rune"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:pressure-plate",
+      "id": "pressure-plate",
+      "originalName": "Pressure plate",
+      "rename": {
+        "enabled": false,
+        "value": "Pressure plate"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:rolling-boulder",
+      "id": "rolling-boulder",
+      "originalName": "Rolling boulder",
+      "rename": {
+        "enabled": false,
+        "value": "Rolling boulder"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:rope-snare",
+      "id": "rope-snare",
+      "originalName": "Rope snare",
+      "rename": {
+        "enabled": false,
+        "value": "Rope snare"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:trap",
+      "id": "trap",
+      "originalName": "Rune trap",
+      "rename": {
+        "enabled": false,
+        "value": "Rune trap"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sleep-gas-vent",
+      "id": "sleep-gas-vent",
+      "originalName": "Sleep-gas vent",
+      "rename": {
+        "enabled": false,
+        "value": "Sleep-gas vent"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:spike-trap",
+      "id": "spike-trap",
+      "originalName": "Spike trap",
+      "rename": {
+        "enabled": false,
+        "value": "Spike trap"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "external",
+      "sourceLabel": "Spike Trap"
+    },
+    {
+      "key": "object:swinging-log",
+      "id": "swinging-log",
+      "originalName": "Swinging log",
+      "rename": {
+        "enabled": false,
+        "value": "Swinging log"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:teleportation-trap",
+      "id": "teleportation-trap",
+      "originalName": "Teleportation trap",
+      "rename": {
+        "enabled": false,
+        "value": "Teleportation trap"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:tripwire",
+      "id": "tripwire",
+      "originalName": "Tripwire",
+      "rename": {
+        "enabled": false,
+        "value": "Tripwire"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:wall-mounted-dart-launcher",
+      "id": "wall-mounted-dart-launcher",
+      "originalName": "Wall-mounted dart launcher",
+      "rename": {
+        "enabled": false,
+        "value": "Wall-mounted dart launcher"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "traps",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:arcane-lockbox",
+      "id": "arcane-lockbox",
+      "originalName": "Arcane lockbox",
+      "rename": {
+        "enabled": false,
+        "value": "Arcane lockbox"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:armor-display-mannequin",
+      "id": "armor-display-mannequin",
+      "originalName": "Armor display mannequin",
+      "rename": {
+        "enabled": false,
+        "value": "Armor display mannequin"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:ceremonial-offering-bowl",
+      "id": "ceremonial-offering-bowl",
+      "originalName": "Ceremonial offering bowl",
+      "rename": {
+        "enabled": false,
+        "value": "Ceremonial offering bowl"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:chalice-collection",
+      "id": "chalice-collection",
+      "originalName": "Chalice collection",
+      "rename": {
+        "enabled": false,
+        "value": "Chalice collection"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:coin-pile",
+      "id": "coin-pile",
+      "originalName": "Coin pile",
+      "rename": {
+        "enabled": false,
+        "value": "Coin pile"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Coin Pile"
+    },
+    {
+      "key": "object:confiscated-adventurer-packs",
+      "id": "confiscated-adventurer-packs",
+      "originalName": "Confiscated adventurer packs",
+      "rename": {
+        "enabled": true,
+        "value": "Bags"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Adventurer Bags and Pouches"
+    },
+    {
+      "key": "object:crown-display",
+      "id": "crown-display",
+      "originalName": "Crown display",
+      "rename": {
+        "enabled": false,
+        "value": "Crown display"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:dragon-egg",
+      "id": "dragon-egg",
+      "originalName": "Dragon egg",
+      "rename": {
+        "enabled": false,
+        "value": "Dragon egg"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:enchanted-sword-pedestal",
+      "id": "enchanted-sword-pedestal",
+      "originalName": "Enchanted sword pedestal",
+      "rename": {
+        "enabled": false,
+        "value": "Enchanted sword pedestal"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:gold-ingot-stack",
+      "id": "gold-ingot-stack",
+      "originalName": "Gold ingot stack",
+      "rename": {
+        "enabled": false,
+        "value": "Gold ingot stack"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:golden-idol-collection",
+      "id": "golden-idol-collection",
+      "originalName": "Golden idol collection",
+      "rename": {
+        "enabled": false,
+        "value": "Golden idol collection"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:iron-strongbox",
+      "id": "iron-strongbox",
+      "originalName": "Iron strongbox",
+      "rename": {
+        "enabled": false,
+        "value": "Iron strongbox"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:jewelry-tray",
+      "id": "jewelry-tray",
+      "originalName": "Jewelry tray",
+      "rename": {
+        "enabled": false,
+        "value": "Jewelry tray"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:loose-gemstone-mound",
+      "id": "loose-gemstone-mound",
+      "originalName": "Loose gemstone mound",
+      "rename": {
+        "enabled": false,
+        "value": "Loose gemstone mound"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:merchants-lockbox",
+      "id": "merchants-lockbox",
+      "originalName": "Merchant's lockbox",
+      "rename": {
+        "enabled": false,
+        "value": "Merchant's lockbox"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Decorated Small Lockbox"
+    },
+    {
+      "key": "object:mimic-chest",
+      "id": "mimic-chest",
+      "originalName": "Mimic chest",
+      "rename": {
+        "enabled": false,
+        "value": "Mimic chest"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:pirate-coffer",
+      "id": "pirate-coffer",
+      "originalName": "Pirate coffer",
+      "rename": {
+        "enabled": false,
+        "value": "Pirate coffer"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Large Coffer"
+    },
+    {
+      "key": "object:potion-cache",
+      "id": "potion-cache",
+      "originalName": "Potion cache",
+      "rename": {
+        "enabled": false,
+        "value": "Potion cache"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Potion Cache"
+    },
+    {
+      "key": "object:rare-book-display",
+      "id": "rare-book-display",
+      "originalName": "Rare-book display",
+      "rename": {
+        "enabled": false,
+        "value": "Rare-book display"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Rare Book Display"
+    },
+    {
+      "key": "object:reliquary",
+      "id": "reliquary",
+      "originalName": "Reliquary",
+      "rename": {
+        "enabled": false,
+        "value": "Reliquary"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:royal-regalia-stand",
+      "id": "royal-regalia-stand",
+      "originalName": "Royal regalia stand",
+      "rename": {
+        "enabled": false,
+        "value": "Royal regalia stand"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:sealed-treasure-map-tube",
+      "id": "sealed-treasure-map-tube",
+      "originalName": "Sealed treasure-map tube",
+      "rename": {
+        "enabled": false,
+        "value": "Sealed treasure-map tube"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:shield-collection",
+      "id": "shield-collection",
+      "originalName": "Shield collection",
+      "rename": {
+        "enabled": false,
+        "value": "Shield collection"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:silver-ingot-stack",
+      "id": "silver-ingot-stack",
+      "originalName": "Silver ingot stack",
+      "rename": {
+        "enabled": false,
+        "value": "Silver ingot stack"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": true,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:spell-scroll-bundle",
+      "id": "spell-scroll-bundle",
+      "originalName": "Spell-scroll bundle",
+      "rename": {
+        "enabled": false,
+        "value": "Spell-scroll bundle"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Scroll Bundle"
+    },
+    {
+      "key": "object:supply-crates",
+      "id": "supply-crates",
+      "originalName": "Supply crates",
+      "rename": {
+        "enabled": false,
+        "value": "Supply crates"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Stacked Crates"
+    },
+    {
+      "key": "object:trapped-jeweled-casket",
+      "id": "trapped-jeweled-casket",
+      "originalName": "Trapped jeweled casket",
+      "rename": {
+        "enabled": false,
+        "value": "Trapped jeweled casket"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:treasure",
+      "id": "treasure",
+      "originalName": "Treasure chest",
+      "rename": {
+        "enabled": false,
+        "value": "Treasure chest"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Treasure Chest"
+    },
+    {
+      "key": "object:vault-deposit-boxes",
+      "id": "vault-deposit-boxes",
+      "originalName": "Vault deposit boxes",
+      "rename": {
+        "enabled": false,
+        "value": "Vault deposit boxes"
+      },
+      "increaseGeometryComplexity": true,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "procedural",
+      "sourceLabel": "MYTHGRID procedural model"
+    },
+    {
+      "key": "object:weapon-rack",
+      "id": "weapon-rack",
+      "originalName": "Weapon rack",
+      "rename": {
+        "enabled": false,
+        "value": "Weapon rack"
+      },
+      "increaseGeometryComplexity": false,
+      "regenerateFromScratch": false,
+      "delete": false,
+      "biome": "any",
+      "category": "treasure",
+      "renderer": "external",
+      "sourceLabel": "Weapon Stand"
+    }
+  ]
+}

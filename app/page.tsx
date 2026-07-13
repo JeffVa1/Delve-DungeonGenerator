@@ -103,7 +103,11 @@ import {
   SURFACE_STYLES,
   type FeatureCategoryId,
 } from "@/lib/editor-catalog";
-import { EXPANSION_LIGHT_ASSETS } from "@/lib/asset-expansion";
+import {
+  EXPANSION_LIGHT_ASSETS,
+  EXPANSION_OBJECT_ASSETS,
+} from "@/lib/asset-expansion";
+import { modelIsVisibleAfterReview } from "@/lib/applied-model-review";
 import { placementVariant, rotatedFootprint } from "@/lib/model-catalog";
 
 type ToolGroupId =
@@ -464,8 +468,15 @@ const FEATURE_OBJECT_IDS = new Set<FeatureId>(
   FEATURES.map((feature) => feature.id as FeatureId),
 );
 
-const EDITABLE_FEATURE_IDS = new Set<FeatureId>([
+// Retired review models stay valid for saved dungeons even though they no
+// longer appear in placement palettes or the model browser.
+const LEGACY_FEATURE_OBJECT_IDS = new Set<FeatureId>([
   ...FEATURE_OBJECT_IDS,
+  ...EXPANSION_OBJECT_ASSETS.map((asset) => asset.id),
+]);
+
+const EDITABLE_FEATURE_IDS = new Set<FeatureId>([
+  ...LEGACY_FEATURE_OBJECT_IDS,
   ...DUNGEON_STRUCTURE_IDS,
 ]);
 
@@ -503,7 +514,9 @@ const LIGHTING_OPTIONS: Array<{
   { id: "candelabra", label: "Candles", icon: Columns3, color: "#ffc978", intensity: 1.5, radius: 3, flicker: true, description: "Soft clustered candles" },
   { id: "magic-orb", label: "Arcane orb", icon: Sparkles, color: "#9f7cff", intensity: 3.2, radius: 6, flicker: false, description: "Violet magical glow" },
   { id: "crystal-lamp", label: "Crystal lamp", icon: Gem, color: "#4fe9f0", intensity: 2.8, radius: 5, flicker: false, description: "Cool crystalline light" },
-  ...EXPANSION_LIGHT_ASSETS.map((asset) => ({
+  ...EXPANSION_LIGHT_ASSETS.filter((asset) =>
+    modelIsVisibleAfterReview(asset.id),
+  ).map((asset) => ({
     id: asset.id,
     label: asset.label,
     icon:
@@ -523,6 +536,11 @@ const LIGHTING_OPTIONS: Array<{
     description: asset.description,
   })),
 ];
+
+const LEGACY_LIGHT_FIXTURE_IDS = new Set<LightFeature>([
+  ...LIGHTING_OPTIONS.map((option) => option.id),
+  ...EXPANSION_LIGHT_ASSETS.map((asset) => asset.id),
+]);
 
 const BIOME_BY_ID = Object.fromEntries(
   BIOMES.map((biome) => [biome.id, biome]),
@@ -686,10 +704,10 @@ function validateProjectFile(value: unknown): value is {
     "door",
     ...CONNECTOR_OPTIONS.map((option) => option.id),
     ...DUNGEON_STRUCTURE_IDS,
-    ...FEATURES.map((feature) => feature.id),
+    ...LEGACY_FEATURE_OBJECT_IDS,
   ]);
   const validConnectors = new Set(CONNECTOR_OPTIONS.map((option) => option.id));
-  const validLightFixtures = new Set(LIGHTING_OPTIONS.map((option) => option.id));
+  const validLightFixtures = LEGACY_LIGHT_FIXTURE_IDS;
   const validOrientations = new Set(["auto", "north", "east", "south", "west"]);
   const validEdgeStyles = new Set(["organic", "tile"]);
   const validDoorStyles = new Set(["wood", "iron", "stone"]);
@@ -1270,7 +1288,9 @@ export default function Home() {
         setLavaEdgeStyle("organic");
       }
       if (first.lightFixture && first.light) {
-        setLightType(first.lightFixture);
+        if (LIGHTING_OPTIONS.some((option) => option.id === first.lightFixture)) {
+          setLightType(first.lightFixture);
+        }
         setLightColor(first.light.color);
         setLightIntensity(first.light.intensity);
         setLightRadius(first.light.radius);
@@ -1293,10 +1313,9 @@ export default function Home() {
         setFeatureSelectionKey(placedDefinition.key);
         setFeatureCategory(placedDefinition.category);
       }
-      const placedAppearance =
-        placedDefinition?.kind === "light"
-          ? first.lightFeatureConfig
-          : first.featureConfig;
+      const placedAppearance = first.lightFixture
+        ? first.lightFeatureConfig
+        : first.featureConfig;
       if (placedAppearance) {
         setFeatureBiome(placedAppearance.biome);
         setFeatureHue(placedAppearance.hue);
@@ -1337,7 +1356,7 @@ export default function Home() {
           const featureAnchor = tile?.featureAnchor ?? index;
           const lightAnchor = tile?.lightAnchor ?? index;
           const feature = currentFloor.tiles[featureAnchor]?.feature;
-          if (feature && FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
+          if (feature && LEGACY_FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
             filtered.add(featureAnchor);
           }
           if (currentFloor.tiles[lightAnchor]?.lightFixture) {
@@ -1413,7 +1432,7 @@ export default function Home() {
       if (tool === "select-feature") {
         const featureAnchor = touched.featureAnchor ?? index;
         const feature = currentFloor.tiles[featureAnchor]?.feature;
-        if (feature && FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
+        if (feature && LEGACY_FEATURE_OBJECT_IDS.has(feature as FeatureId)) {
           return buildTarget(featureAnchor, "feature");
         }
         const lightAnchor = touched.lightAnchor ?? index;
@@ -2028,7 +2047,7 @@ export default function Home() {
         const featureIndices = indices.filter((index) => {
           const tile = currentFloor.tiles[index];
           if (tile?.featureAnchor !== undefined) return true;
-          return FEATURES.some((feature) => feature.id === tile?.feature);
+          return LEGACY_FEATURE_OBJECT_IDS.has(tile?.feature as FeatureId);
         });
         if (!featureIndices.length) {
           announce("No removable features in this stroke");
@@ -3434,13 +3453,31 @@ export default function Home() {
   const infoConnector = currentFloor.connectors.find(
     (connector) => connector.x === infoX && connector.y === infoY,
   );
-  const infoFeature = FEATURES.find((feature) => feature.id === infoTile?.feature);
+  const activeInfoFeature = FEATURES.find(
+    (feature) => feature.id === infoTile?.feature,
+  );
+  const retiredInfoFeature = activeInfoFeature
+    ? undefined
+    : EXPANSION_OBJECT_ASSETS.find((feature) => feature.id === infoTile?.feature);
+  const infoFeature = activeInfoFeature ??
+    (retiredInfoFeature
+      ? { ...retiredInfoFeature, label: `${retiredInfoFeature.label} (Retired)` }
+      : undefined);
   const infoStructure = DUNGEON_STRUCTURES.find(
     (structure) => structure.id === infoTile?.feature,
   );
-  const infoLight = LIGHTING_OPTIONS.find(
+  const activeInfoLight = LIGHTING_OPTIONS.find(
     (light) => light.id === infoTile?.lightFixture,
   );
+  const retiredInfoLight = activeInfoLight
+    ? undefined
+    : EXPANSION_LIGHT_ASSETS.find(
+        (light) => light.id === infoTile?.lightFixture,
+      );
+  const infoLight = activeInfoLight ??
+    (retiredInfoLight
+      ? { ...retiredInfoLight, label: `${retiredInfoLight.label} (Retired)` }
+      : undefined);
   const infoConnectorType = CONNECTOR_OPTIONS.find(
     (connector) => connector.id === infoTile?.feature,
   );

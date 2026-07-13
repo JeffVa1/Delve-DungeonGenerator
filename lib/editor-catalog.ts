@@ -9,6 +9,10 @@ import {
   EXPANSION_OBJECT_ASSETS,
   EXPANSION_SURFACE_ASSETS,
 } from "@/lib/asset-expansion";
+import {
+  modelIsVisibleAfterReview,
+  reviewedModelLabel,
+} from "@/lib/applied-model-review";
 import { featureFootprint, type GridFootprint } from "@/lib/model-catalog";
 
 export type FeatureCategoryId =
@@ -145,23 +149,27 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     ["crystal-pillar", "Crystal pillar", "Faceted luminous support"],
     ["bone-column", "Bone column", "Macabre fused-bone support"],
   ]),
-  ...EXPANSION_OBJECT_ASSETS.map((asset) => ({
+  ...EXPANSION_OBJECT_ASSETS.filter((asset) =>
+    modelIsVisibleAfterReview(asset.id),
+  ).map((asset) => ({
     key: `object:${asset.id}`,
     id: asset.id,
     kind: "object" as const,
     category: asset.category,
     collection: "expansion" as const,
-    label: asset.label,
+    label: reviewedModelLabel(asset.id, asset.label),
     description: asset.description,
     footprint: featureFootprint(asset.id),
   })),
-  ...EXPANSION_LIGHT_ASSETS.map((asset) => ({
+  ...EXPANSION_LIGHT_ASSETS.filter((asset) =>
+    modelIsVisibleAfterReview(asset.id),
+  ).map((asset) => ({
     key: `light:${asset.id}`,
     id: asset.id,
     kind: "light" as const,
     category: "lighting" as const,
     collection: "expansion" as const,
-    label: asset.label,
+    label: reviewedModelLabel(asset.id, asset.label),
     description: asset.description,
     footprint: featureFootprint(asset.id),
   })),

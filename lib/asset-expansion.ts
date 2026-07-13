@@ -62,7 +62,7 @@ const TREASURE = [
   ["sealed-treasure-map-tube", "Sealed treasure-map tube", "map-tube", "pirate"],
   ["merchants-lockbox", "Merchant's lockbox", "lockbox", "merchant"],
   ["ceremonial-offering-bowl", "Ceremonial offering bowl", "offering-bowl", "sacred"],
-  ["confiscated-adventurer-packs", "Confiscated adventurer packs", "pack-pile", "adventuring"],
+  ["confiscated-adventurer-packs", "Bags", "pack-pile", "adventuring"],
   ["vault-deposit-boxes", "Vault deposit boxes", "deposit-boxes", "vault"],
 ] as const satisfies readonly ObjectSeed[];
 

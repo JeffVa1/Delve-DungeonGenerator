@@ -30,6 +30,13 @@ import { SURFACE_STYLES } from "@/lib/editor-catalog";
 import { EXPANSION_MODEL_ASSETS } from "@/lib/asset-expansion";
 import type { ExpansionProceduralModelId } from "@/lib/asset-expansion";
 import {
+  APPLIED_MODEL_REVIEW_SOURCE,
+  MODEL_REVIEW_DELETED_IDS,
+  MODEL_REVIEW_REFINED_IDS,
+  MODEL_REVIEW_REFINEMENT_CATEGORY,
+  MODEL_REVIEW_REGENERATED_IDS,
+} from "@/lib/applied-model-review";
+import {
   placementVariant,
   rotatedFootprint,
   runtimeModelSpec,
@@ -194,7 +201,7 @@ const CONNECTOR_PREVIEW_IDS = new Set<string>([
  * they inherit bevels, readable color contrast, biome tinting, and variation.
  */
 const FEATURE_MODEL_STANDARD = {
-  version: 3,
+  version: 4,
   boxBevel: 0.022,
   biomeTint: 0.3,
   accentTint: 0.07,
@@ -207,6 +214,20 @@ type ProceduralModelId = NonNullable<Tile["feature"]> | LightFeature;
 interface FeatureModelQualitySpec {
   readableAs: string;
   requiredParts: readonly string[];
+}
+
+const reviewedModelRequiredParts = (id: string) =>
+  [
+    `${id}-review-base`,
+    `${id}-review-primary`,
+    `${id}-review-detail`,
+  ] as const;
+
+function modelHasAppliedGeometryReview(id: string) {
+  return (
+    MODEL_REVIEW_REFINED_IDS.has(id) ||
+    MODEL_REVIEW_REGENERATED_IDS.has(id)
+  );
 }
 
 /**
@@ -286,8 +307,13 @@ const EXPANSION_FEATURE_MODEL_QUALITY = Object.fromEntries(
   EXPANSION_MODEL_ASSETS.map((asset) => [
     asset.id,
     {
-      readableAs: asset.label.toLowerCase(),
-      requiredParts: ["expansion-base", "expansion-primary", "expansion-detail"],
+      readableAs:
+        asset.id === "confiscated-adventurer-packs"
+          ? "stacked adventurer bags"
+          : asset.label.toLowerCase(),
+      requiredParts: MODEL_REVIEW_REGENERATED_IDS.has(asset.id)
+        ? reviewedModelRequiredParts(asset.id)
+        : ["expansion-base", "expansion-primary", "expansion-detail"],
     },
   ]),
 ) as unknown as Record<ExpansionProceduralModelId, FeatureModelQualitySpec>;
@@ -320,11 +346,23 @@ const EXPANSION_TRAP_MODEL_QUALITY = {
   "mimic-floor-tile": { readableAs: "toothed mimic floor tile", requiredParts: ["mimic-floor-mouth", "mimic-floor-tooth", "mimic-floor-eye"] },
 } as const satisfies Partial<Record<ExpansionProceduralModelId, FeatureModelQualitySpec>>;
 
-const FEATURE_MODEL_QUALITY: Record<ProceduralModelId, FeatureModelQualitySpec> = {
+const BASE_FEATURE_MODEL_QUALITY: Record<
+  ProceduralModelId,
+  FeatureModelQualitySpec
+> = {
   ...CORE_FEATURE_MODEL_QUALITY,
   ...EXPANSION_FEATURE_MODEL_QUALITY,
   ...EXPANSION_TRAP_MODEL_QUALITY,
 };
+
+const FEATURE_MODEL_QUALITY = Object.fromEntries(
+  Object.entries(BASE_FEATURE_MODEL_QUALITY).map(([id, quality]) => [
+    id,
+    MODEL_REVIEW_REGENERATED_IDS.has(id)
+      ? { ...quality, requiredParts: reviewedModelRequiredParts(id) }
+      : quality,
+  ]),
+) as Record<ProceduralModelId, FeatureModelQualitySpec>;
 
 const DEFAULT_GLOBAL_LIGHTING = {
   ambientIntensity: 2.35,
@@ -540,7 +578,10 @@ export function DungeonViewport3D(props: DungeonViewport3DProps) {
 
   useEffect(() => {
     const featureId = props.featurePreview?.id;
-    const spec = featureId ? runtimeModelSpec(featureId) : undefined;
+    const spec =
+      featureId && featureModelSource(featureId) === "external"
+        ? runtimeModelSpec(featureId)
+        : undefined;
     if (!featureId || !spec) return;
     let active = true;
     const rebuildWhenComplete = () => {
@@ -2852,6 +2893,9 @@ function runtimeModelIsReady(feature: string) {
 export function featureModelSource(
   feature: string,
 ): NonNullable<TileFeatureConfig["modelSource"]> {
+  if (modelHasAppliedGeometryReview(feature)) {
+    return "procedural";
+  }
   return runtimeModelSpec(feature) ? "external" : "procedural";
 }
 
@@ -2859,13 +2903,15 @@ export function snapshotFeaturePlacement(
   preview: ViewportFeaturePreview | undefined,
 ): ViewportPlacementDescriptor | undefined {
   if (!preview) return undefined;
+  const reviewedSource = featureModelSource(preview.id);
   return {
     id: preview.id,
     kind: preview.kind,
     rotation: preview.rotation,
     appearance: preview.appearance ? { ...preview.appearance } : undefined,
-    modelSource:
-      preview.appearance?.modelSource ?? featureModelSource(preview.id),
+    modelSource: modelHasAppliedGeometryReview(preview.id)
+      ? reviewedSource
+      : (preview.appearance?.modelSource ?? reviewedSource),
   };
 }
 
@@ -2880,6 +2926,7 @@ function createFeatureModel(
     appearance?.modelSource ?? featureModelSource(String(feature));
   if (
     context.allowExternal &&
+    !modelHasAppliedGeometryReview(String(feature)) &&
     requestedModelSource === "external" &&
     runtimeModelSpec(String(feature))
   ) {
@@ -4160,7 +4207,414 @@ function createFeatureModel(
     }
   };
 
-  if (feature === "dungeon-entrance") {
+  const reviewSeed = (id: string, salt = 0) => {
+    let hash = 2166136261 ^ salt;
+    for (let cursor = 0; cursor < id.length; cursor += 1) {
+      hash ^= id.charCodeAt(cursor);
+      hash = Math.imul(hash, 16777619);
+    }
+    return ((hash >>> 0) % 1000) / 1000;
+  };
+
+  const addReviewMarkers = (id: string) => {
+    const [baseName, primaryName, detailName] = reviewedModelRequiredParts(id);
+    mesh(baseName, () => new THREE.CylinderGeometry(0.34, 0.4, 0.08, 18), m.darkStone, [0, 0.04, 0]);
+    mesh(primaryName, () => new THREE.TorusGeometry(0.31, 0.025, 9, 28), m.bronze, [0, 0.095, 0], [Math.PI / 2, 0, 0]);
+    mesh(detailName, () => new THREE.OctahedronGeometry(0.055, 1), m.cyanGlow, [0.27, 0.12, -0.18]);
+  };
+
+  const buildReviewedCoreRegeneration = (id: string) => {
+    if (!MODEL_REVIEW_REGENERATED_IDS.has(id)) return false;
+    if (id === "ritual-brazier") {
+      mesh("ritual-brazier-base", () => new THREE.CylinderGeometry(0.3, 0.4, 0.18, 18), m.obsidian, [0, 0.09, 0]);
+      for (let leg = 0; leg < 4; leg += 1) {
+        const angle = (leg / 4) * Math.PI * 2 + Math.PI / 4;
+        segment("ritual-brazier-leg", [Math.sin(angle) * 0.17, 0.12, Math.cos(angle) * 0.17], [Math.sin(angle) * 0.28, 0.48, Math.cos(angle) * 0.28], 0.035, m.bronze, 10);
+      }
+      mesh("ritual-brazier-bowl", () => new THREE.SphereGeometry(0.34, 24, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), m.metal, [0, 0.5, 0], [Math.PI, 0, 0]);
+      for (let rune = 0; rune < 8; rune += 1) {
+        const angle = (rune / 8) * Math.PI * 2;
+        mesh("ritual-brazier-rune", () => new THREE.OctahedronGeometry(0.04, 0), rune % 2 ? m.violetGlow : m.cyanGlow, [Math.sin(angle) * 0.31, 0.47, Math.cos(angle) * 0.31]);
+      }
+      for (const [height, radius] of [[0.69, 0.17], [0.84, 0.12], [0.96, 0.065]] as const) {
+        mesh("ritual-brazier-flame", () => new THREE.ConeGeometry(radius, 0.34, 12), m.emberGlow, [0, height, 0], [0, height * 1.7, 0]);
+      }
+      group.userData.glow = { color: 0xff5830, intensity: 2.2, distance: 5.2, flicker: true };
+    } else if (id === "ladder") {
+      for (const x of [-0.29, 0.29]) {
+        mesh("ladder-rail", () => new THREE.CylinderGeometry(0.045, 0.052, 1.12, 14), m.darkWood, [x, 0.56, 0]);
+        mesh("ladder-hook", () => new THREE.TorusGeometry(0.13, 0.045, 10, 22, Math.PI), m.metal, [x, 1.08, -0.12], [0, 0, x < 0 ? -Math.PI / 2 : Math.PI / 2]);
+      }
+      for (let rung = 0; rung < 7; rung += 1) {
+        segment("ladder-rung", [-0.29, 0.15 + rung * 0.14, 0], [0.29, 0.15 + rung * 0.14, 0], 0.035, rung % 2 ? m.wood : m.darkWood, 12);
+        for (const x of [-0.29, 0.29]) mesh("ladder-rung-rivet", () => new THREE.SphereGeometry(0.05, 12, 9), m.bronze, [x, 0.15 + rung * 0.14, -0.035]);
+      }
+    } else if (id === "stone-table") {
+      box("table-top", [0.94, 0.17, 0.7], m.paleStone, [0, 0.67, 0]);
+      for (const x of [-0.34, 0.34]) for (const z of [-0.23, 0.23]) {
+        mesh("table-leg", () => new THREE.CylinderGeometry(0.09, 0.13, 0.6, 10), m.stone, [x, 0.32, z]);
+        mesh("table-foot", () => new THREE.CylinderGeometry(0.14, 0.17, 0.08, 10), m.darkStone, [x, 0.04, z]);
+      }
+      mesh("table-inlay", () => new THREE.TorusGeometry(0.22, 0.025, 8, 28), m.gold, [0, 0.77, 0], [Math.PI / 2, 0, 0]);
+      for (let glyph = 0; glyph < 6; glyph += 1) {
+        const angle = (glyph / 6) * Math.PI * 2;
+        box("table-glyph", [0.025, 0.02, 0.16], glyph % 2 ? m.violetGlow : m.cyanGlow, [Math.sin(angle) * 0.22, 0.775, Math.cos(angle) * 0.22], [0, angle, 0]);
+      }
+    } else if (id === "campfire") {
+      for (let stone = 0; stone < 12; stone += 1) {
+        const angle = (stone / 12) * Math.PI * 2;
+        mesh("campfire-stone-0", () => new THREE.DodecahedronGeometry(0.105 + (stone % 3) * 0.008, 0), stone % 2 ? m.stone : m.darkStone, [Math.sin(angle) * 0.34, 0.08, Math.cos(angle) * 0.34], [stone * 0.17, angle, 0]);
+      }
+      for (const angle of [-0.7, 0.7, Math.PI / 2]) {
+        mesh("campfire-log", () => new THREE.CylinderGeometry(0.075, 0.09, 0.62, 14), m.darkWood, [0, 0.16, 0], [Math.PI / 2, 0, angle]);
+        for (const end of [-1, 1]) mesh("campfire-log-ring", () => new THREE.CylinderGeometry(0.077, 0.077, 0.012, 14), m.wood, [Math.sin(angle) * end * 0.3, 0.16, Math.cos(angle) * end * 0.3], [Math.PI / 2, 0, angle]);
+      }
+      for (const [height, radius] of [[0.34, 0.19], [0.53, 0.13], [0.68, 0.075]] as const) {
+        mesh("campfire-flame-0.34", () => new THREE.ConeGeometry(radius, 0.38, 12), height > 0.5 ? m.sunGlow : m.emberGlow, [0, height, 0], [0, height * 2.1, 0]);
+      }
+      group.userData.glow = { color: 0xff6a35, intensity: 2.8, distance: 6.5, flicker: true };
+    } else if (id === "acid-vent") {
+      mesh("vent-base", () => new THREE.CylinderGeometry(0.38, 0.45, 0.11, 18), m.rust, [0, 0.055, 0]);
+      for (let nozzle = 0; nozzle < 8; nozzle += 1) {
+        const angle = (nozzle / 8) * Math.PI * 2;
+        mesh("vent-nozzle", () => new THREE.CylinderGeometry(0.042, 0.065, 0.24 + (nozzle % 2) * 0.05, 12), m.metal, [Math.sin(angle) * 0.25, 0.17, Math.cos(angle) * 0.25], [Math.sin(angle) * 0.22, 0, Math.cos(angle) * 0.22]);
+        mesh("vent-corrosion", () => new THREE.TorusGeometry(0.055, 0.012, 7, 14), m.acid, [Math.sin(angle) * 0.25, 0.3, Math.cos(angle) * 0.25], [Math.PI / 2, 0, 0]);
+      }
+      mesh("acid-core", () => new THREE.CylinderGeometry(0.19, 0.19, 0.035, 24), m.acid, [0, 0.14, 0]);
+      group.userData.glow = { color: 0x7de35f, intensity: 1.2, distance: 3.4 };
+    } else {
+      return false;
+    }
+    addReviewMarkers(id);
+    return true;
+  };
+
+  const addReviewedTrapParts = (id: ExpansionProceduralModelId) => {
+    if (id === "open-pit") {
+      mesh("pit-void", () => new THREE.CylinderGeometry(0.34, 0.38, 0.05, 28), m.black, [0, 0.03, 0]);
+      mesh("pit-rim", () => new THREE.TorusGeometry(0.39, 0.065, 8, 30), m.stone, [0, 0.075, 0], [Math.PI / 2, 0, 0]);
+    } else if (id === "bear-trap") {
+      for (const side of [-1, 1]) {
+        mesh("bear-trap-jaw", () => new THREE.TorusGeometry(0.3, 0.045, 9, 22, Math.PI), m.metal, [0, 0.14, side * 0.05], [Math.PI / 2, side > 0 ? 0 : Math.PI, 0]);
+        for (let tooth = 0; tooth < 7; tooth += 1) mesh("bear-trap-tooth", () => new THREE.ConeGeometry(0.035, 0.15, 6), m.silver, [-0.24 + tooth * 0.08, 0.22, side * 0.08], [side * 0.45, 0, 0]);
+      }
+    } else if (id === "crossbow-turret") {
+      box("turret-stock", [0.14, 0.18, 0.72], m.darkWood, [0, 0.46, 0]);
+      mesh("crossbow-bow", () => new THREE.TorusGeometry(0.34, 0.035, 9, 26, Math.PI), m.metal, [0, 0.56, -0.25], [0, 0, Math.PI / 2]);
+      segment("crossbow-bolt", [0, 0.57, -0.42], [0, 0.57, 0.38], 0.018, m.silver, 8);
+    } else if (id === "lightning-plate") {
+      for (const x of [-0.24, 0.24]) mesh("lightning-plate-coil", () => new THREE.TorusGeometry(0.13, 0.025, 8, 24), m.bronze, [x, 0.16, 0], [Math.PI / 2, 0, 0]);
+      for (let arc = 0; arc < 5; arc += 1) segment("lightning-arc", [-0.2 + arc * 0.04, 0.22 + (arc % 2) * 0.06, 0], [0.2 - arc * 0.04, 0.28 - (arc % 2) * 0.04, 0], 0.012, m.cyanGlow, 6);
+    } else if (id === "pendulum-axe") {
+      segment("pendulum-shaft", [0, 0.12, 0], [0, 1.04, 0], 0.035, m.metal, 12);
+      mesh("pendulum-blade", () => new THREE.CylinderGeometry(0.31, 0.31, 0.055, 24, 1, false, 0, Math.PI), m.silver, [0, 0.18, 0], [Math.PI / 2, 0, 0]);
+    } else if (id === "poison-needle-lock") {
+      box("poison-lock-plate", [0.62, 0.46, 0.08], m.metal, [0, 0.35, 0]);
+      segment("poison-lock-needle", [0, 0.34, -0.08], [0, 0.34, -0.44], 0.018, m.acid, 8);
+      mesh("poison-lock-keyhole", () => new THREE.TorusGeometry(0.055, 0.016, 7, 16), m.black, [0, 0.24, -0.055]);
+    }
+  };
+
+  const buildReviewedExpansionRegeneration = (id: ExpansionProceduralModelId) => {
+    const asset = EXPANSION_MODEL_BY_ID[id];
+    const [baseName, primaryName, detailName] = reviewedModelRequiredParts(id);
+    const variance = reviewSeed(id);
+    const angleOffset = variance * Math.PI * 2;
+    mesh(baseName, () => new THREE.CylinderGeometry(0.34, 0.43, 0.12, 18), asset.category === "gore" ? m.blood : m.darkStone, [0, 0.06, 0], [0, angleOffset, 0]);
+
+    if (asset.category === "crystals") {
+      const crystalMaterial = asset.theme === "amethyst"
+        ? m.amethystGlow
+        : asset.theme === "emerald" || asset.theme === "poison"
+          ? m.emeraldGlow
+          : asset.theme === "sun" || asset.theme === "topaz"
+            ? m.topazGlow
+            : asset.theme === "obsidian"
+              ? m.shadowGlow
+              : m.cyanGlow;
+      const addShard = (
+        name: string,
+        position: [number, number, number],
+        height: number,
+        tilt: [number, number, number] = [0, 0, 0],
+        radius = 0.07,
+      ) => mesh(name, () => new THREE.ConeGeometry(radius, height, 7), crystalMaterial, position, tilt);
+      if (asset.archetype === "bridge") {
+        for (let slab = 0; slab < 7; slab += 1) {
+          box(slab === 0 ? primaryName : `${id}-bridge-slab-${slab}`, [0.2, 0.11 + (slab % 2) * 0.035, 0.68], slab % 2 ? m.opalGlow : crystalMaterial, [-0.6 + slab * 0.2, 0.2 + Math.sin((slab / 6) * Math.PI) * 0.12, 0], [0, (slab - 3) * 0.025, 0]);
+        }
+        for (const x of [-0.6, -0.2, 0.2, 0.6]) {
+          addShard(x === -0.6 ? detailName : `${id}-bridge-rail-${x}`, [x, 0.48 + (1 - Math.abs(x)) * 0.08, -0.28], 0.35, [0, 0, x * 0.22], 0.055);
+          addShard(`${id}-bridge-rail-opposite-${x}`, [x, 0.48 + (1 - Math.abs(x)) * 0.08, 0.28], 0.35, [0, 0, x * 0.22], 0.055);
+        }
+      } else if (asset.archetype === "arch") {
+        mesh(primaryName, () => new THREE.TorusGeometry(0.38, 0.095, 10, 32, Math.PI), crystalMaterial, [0, 0.62, 0]);
+        for (const x of [-0.38, 0.38]) {
+          addShard(x < 0 ? detailName : `${id}-arch-pillar`, [x, 0.32, 0], 0.66, [0, 0, x * 0.18], 0.1);
+          for (const z of [-0.12, 0.12]) addShard(`${id}-arch-buttress-${x}-${z}`, [x * 1.15, 0.18, z], 0.34, [z, 0, x * 0.35], 0.06);
+        }
+      } else if (asset.archetype === "vein") {
+        box(primaryName, [0.92, 0.08, 0.38], m.darkStone, [0, 0.12, 0], [0, angleOffset * 0.12, 0]);
+        for (let shard = 0; shard < 9; shard += 1) {
+          const x = -0.38 + shard * 0.095;
+          addShard(shard === 0 ? detailName : `${id}-vein-shard-${shard}`, [x, 0.18 + (shard % 3) * 0.04, Math.sin(shard * 2.4) * 0.12], 0.2 + (shard % 4) * 0.06, [Math.sin(shard) * 0.22, shard * 0.31, Math.cos(shard) * 0.18], 0.04 + (shard % 2) * 0.014);
+        }
+      } else if (asset.archetype === "floating") {
+        mesh(primaryName, () => new THREE.OctahedronGeometry(0.24, 1), crystalMaterial, [0, 0.7, 0], [0, angleOffset, 0], [0.82, 1.55, 0.82]);
+        for (let shard = 0; shard < 7; shard += 1) {
+          const angle = angleOffset + (shard / 7) * Math.PI * 2;
+          mesh(shard === 0 ? detailName : `${id}-floating-shard-${shard}`, () => new THREE.OctahedronGeometry(0.09 + (shard % 2) * 0.025, 0), shard % 2 ? m.opalGlow : crystalMaterial, [Math.sin(angle) * 0.36, 0.42 + (shard % 3) * 0.17, Math.cos(angle) * 0.36], [angle, angle * 0.7, 0]);
+        }
+        mesh(`${id}-floating-orbit`, () => new THREE.TorusGeometry(0.4, 0.018, 8, 30), m.violetGlow, [0, 0.62, 0], [Math.PI / 2.4, 0, angleOffset]);
+      } else if (asset.archetype === "bloom") {
+        mesh(primaryName, () => new THREE.OctahedronGeometry(0.17, 1), crystalMaterial, [0, 0.34, 0]);
+        for (let petal = 0; petal < 10; petal += 1) {
+          const angle = (petal / 10) * Math.PI * 2;
+          addShard(petal === 0 ? detailName : `${id}-bloom-petal-${petal}`, [Math.sin(angle) * 0.24, 0.3 + (petal % 2) * 0.06, Math.cos(angle) * 0.24], 0.38, [Math.cos(angle) * 0.75, angle, -Math.sin(angle) * 0.75], 0.075);
+        }
+      } else if (asset.archetype === "energy-crystal") {
+        mesh(primaryName, () => new THREE.OctahedronGeometry(0.25, 2), crystalMaterial, [0, 0.53, 0], [0, angleOffset, 0], [0.72, 1.75, 0.72]);
+        mesh(detailName, () => new THREE.TorusGeometry(0.29, 0.024, 9, 30), asset.theme === "lightning" ? m.cyanGlow : m.violetGlow, [0, 0.58, 0], [Math.PI / 2.2, 0, angleOffset]);
+        for (let spark = 0; spark < 7; spark += 1) {
+          const angle = (spark / 7) * Math.PI * 2;
+          mesh(`${id}-energy-spark-${spark}`, () => new THREE.TetrahedronGeometry(0.045, 0), m.opalGlow, [Math.sin(angle) * 0.34, 0.35 + (spark % 3) * 0.17, Math.cos(angle) * 0.34]);
+        }
+      } else if (asset.archetype === "debris") {
+        box(primaryName, [0.78, 0.045, 0.58], m.darkStone, [0, 0.1, 0]);
+        for (let shard = 0; shard < 12; shard += 1) {
+          const angle = angleOffset + shard * 2.15;
+          addShard(shard === 0 ? detailName : `${id}-debris-${shard}`, [Math.sin(angle) * (0.12 + (shard % 4) * 0.08), 0.14, Math.cos(angle) * (0.12 + (shard % 3) * 0.09)], 0.12 + (shard % 4) * 0.05, [Math.cos(angle) * 1.15, angle, -Math.sin(angle) * 1.15], 0.035 + (shard % 2) * 0.015);
+        }
+      } else {
+        const tall = asset.archetype === "needle-cluster" || asset.archetype === "column-cluster";
+        mesh(primaryName, () => new THREE.OctahedronGeometry(tall ? 0.18 : 0.23 + variance * 0.04, 1), crystalMaterial, [0, tall ? 0.57 : 0.46, 0], [0, angleOffset, 0], [0.8, tall ? 2.25 : 1.7, 0.8]);
+        const shardCount = asset.archetype === "nodule-cluster" ? 12 : 9;
+        for (let shard = 0; shard < shardCount; shard += 1) {
+          const angle = angleOffset + (shard / shardCount) * Math.PI * 2;
+          const short = asset.archetype === "nodule-cluster";
+          if (short) {
+            mesh(shard === 0 ? detailName : `${id}-nodule-${shard}`, () => new THREE.DodecahedronGeometry(0.07 + (shard % 3) * 0.018, 0), shard % 2 ? m.opalGlow : crystalMaterial, [Math.sin(angle) * 0.28, 0.16 + (shard % 3) * 0.055, Math.cos(angle) * 0.24]);
+          } else {
+            addShard(shard === 0 ? detailName : `${id}-cluster-shard-${shard}`, [Math.sin(angle) * (0.2 + (shard % 2) * 0.08), 0.24 + (shard % 4) * 0.065, Math.cos(angle) * (0.2 + (shard % 2) * 0.08)], (tall ? 0.42 : 0.3) + (shard % 4) * 0.07, [Math.cos(angle) * 0.28, angle, -Math.sin(angle) * 0.28], tall ? 0.045 : 0.065);
+          }
+        }
+      }
+      group.userData.glow = { color: 0x65e7ed, intensity: 1.4, distance: 4.2 };
+    } else if (asset.category === "gore") {
+      if (asset.archetype === "hook-array") {
+        box(primaryName, [0.9, 0.1, 0.12], m.metal, [0, 0.9, 0]);
+        for (let hook = 0; hook < 6; hook += 1) {
+          const x = -0.38 + hook * 0.15;
+          segment(`${id}-hook-chain-${hook}`, [x, 0.88, 0], [x, 0.38 + (hook % 3) * 0.09, 0], 0.014, m.rust, 8);
+          mesh(hook === 0 ? detailName : `${id}-butcher-hook-${hook}`, () => new THREE.TorusGeometry(0.075, 0.018, 8, 18, Math.PI * 1.35), hook % 2 ? m.silver : m.rust, [x + 0.035, 0.31 + (hook % 3) * 0.09, 0], [0, 0, Math.PI]);
+        }
+      } else if (asset.archetype === "displayed-corpse") {
+        box(primaryName, [0.3, 0.5, 0.2], asset.theme === "cocoon" ? m.linen : m.redCloth, [0, 0.55, 0], [0, angleOffset * 0.15, asset.theme === "hanging" ? 0.08 : -0.08]);
+        mesh(detailName, () => new THREE.SphereGeometry(0.12, 18, 13), asset.theme === "cocoon" ? m.linen : m.bone, [0, 0.88, 0], [0, angleOffset, 0], [0.9, 1.05, 0.82]);
+        for (const side of [-1, 1]) {
+          segment(`${id}-displayed-arm-${side}`, [side * 0.12, 0.68, 0], [side * 0.32, 0.48 + (asset.theme === "chains" ? 0.16 : 0), 0], 0.034, asset.theme === "cocoon" ? m.linen : m.bone, 9);
+          segment(`${id}-displayed-leg-${side}`, [side * 0.08, 0.34, 0], [side * 0.13, 0.08, 0], 0.045, asset.theme === "cocoon" ? m.linen : m.bone, 9);
+        }
+        if (asset.theme === "impaled") {
+          segment(`${id}-impaling-stake`, [0, 0.02, 0.08], [0, 1.12, -0.08], 0.035, m.darkWood, 10);
+          mesh(`${id}-stake-tip`, () => new THREE.ConeGeometry(0.065, 0.22, 7), m.metal, [0, 1.18, -0.1]);
+        } else {
+          for (const side of [-1, 1]) segment(`${id}-suspension-${side}`, [side * 0.3, 1.08, 0], [side * 0.18, 0.72, 0], 0.014, asset.theme === "chains" ? m.metal : m.leather, 8);
+        }
+        if (asset.theme === "cocoon") for (let wrap = 0; wrap < 6; wrap += 1) mesh(`${id}-cocoon-wrap-${wrap}`, () => new THREE.TorusGeometry(0.17 - wrap * 0.008, 0.018, 7, 18), m.linen, [0, 0.38 + wrap * 0.09, 0], [Math.PI / 2, 0, wrap * 0.18]);
+      } else if (asset.archetype === "carcass") {
+        mesh(primaryName, () => new THREE.SphereGeometry(0.28, 18, 13), m.redCloth, [0, 0.3, 0], [0, angleOffset, 0], [1.65, 0.75, 0.9]);
+        mesh(detailName, () => new THREE.SphereGeometry(0.16, 16, 11), m.bone, [0.45, 0.34, -0.02], [0, angleOffset, 0], [1.15, 0.75, 0.85]);
+        for (let limb = 0; limb < 6; limb += 1) {
+          const angle = angleOffset + (limb / 6) * Math.PI * 2;
+          segment(`${id}-carcass-limb-${limb}`, [Math.sin(angle) * 0.18, 0.25, Math.cos(angle) * 0.1], [Math.sin(angle) * 0.55, 0.09 + (limb % 2) * 0.06, Math.cos(angle) * 0.38], 0.05, limb % 2 ? m.bone : m.blood, 10);
+        }
+      } else {
+        box(primaryName, [0.34, 0.24, 0.72], asset.theme === "frozen" ? m.paleStone : asset.theme === "mummy" ? m.linen : m.redCloth, [0, 0.27, 0], [0.12, angleOffset, -0.15]);
+        mesh(detailName, () => new THREE.SphereGeometry(0.12, 18, 13), m.bone, [0.03, 0.55, -0.24], [0, angleOffset, 0], [1, 0.86, 0.82]);
+        addSkull(`${id}-corpse`, [0.03, 0.55, -0.24], 0.88);
+        for (let limb = 0; limb < 6; limb += 1) {
+          const angle = angleOffset + limb * 1.17;
+          segment(`${id}-regenerated-limb-${limb}`, [Math.sin(angle) * 0.08, 0.28, Math.cos(angle) * 0.08], [Math.sin(angle) * (0.32 + limb % 2 * 0.08), 0.1 + (limb % 3) * 0.08, Math.cos(angle) * (0.32 + limb % 2 * 0.08)], 0.035, limb % 2 ? m.bone : asset.theme === "frozen" ? m.cyanGlow : m.blood, 9);
+        }
+      }
+    } else if (asset.category === "treasure") {
+      if (asset.archetype === "egg") {
+        mesh(primaryName, () => new THREE.SphereGeometry(0.24, 24, 18), m.amethystGlow, [0, 0.45, 0], [0, angleOffset, 0], [0.82, 1.38, 0.82]);
+        for (let scale = 0; scale < 8; scale += 1) {
+          const angle = (scale / 8) * Math.PI * 2;
+          mesh(scale === 0 ? detailName : `${id}-egg-scale-${scale}`, () => new THREE.ConeGeometry(0.035, 0.11, 6), m.gold, [Math.sin(angle) * 0.19, 0.46 + Math.cos(angle) * 0.12, Math.cos(angle) * 0.15], [Math.PI / 2, angle, 0]);
+        }
+      } else if (asset.archetype === "weapon-display") {
+        segment(primaryName, [0, 0.23, 0], [0, 0.9, 0], 0.035, m.silver, 12);
+        mesh(`${id}-sword-tip`, () => new THREE.ConeGeometry(0.085, 0.22, 4), m.silver, [0, 1.0, 0]);
+        box(detailName, [0.38, 0.055, 0.08], m.gold, [0, 0.36, 0]);
+        box(`${id}-sword-grip`, [0.075, 0.22, 0.075], m.leather, [0, 0.2, 0]);
+        for (const side of [-1, 1]) mesh(`${id}-sword-aura-${side}`, () => new THREE.TorusGeometry(0.23, 0.018, 8, 24), side > 0 ? m.violetGlow : m.cyanGlow, [0, 0.62, 0], [Math.PI / 2 + side * 0.3, 0, side * 0.2]);
+      } else if (asset.archetype === "ingots") {
+        const ingotMaterial = asset.theme === "silver" ? m.silver : m.gold;
+        for (let ingot = 0; ingot < 11; ingot += 1) {
+          const row = ingot < 6 ? 0 : ingot < 10 ? 1 : 2;
+          const indexInRow = row === 0 ? ingot : row === 1 ? ingot - 6 : 0;
+          const count = row === 0 ? 6 : row === 1 ? 4 : 1;
+          box(ingot === 0 ? primaryName : `${id}-ingot-${ingot}`, [0.2, 0.09, 0.13], ingotMaterial, [(indexInRow - (count - 1) / 2) * 0.16, 0.16 + row * 0.09, row % 2 ? 0.035 : -0.035], [0, row % 2 ? 0.1 : -0.08, 0]);
+        }
+        mesh(detailName, () => new THREE.OctahedronGeometry(0.06, 0), asset.theme === "silver" ? m.cyanGlow : m.rubyGlow, [0.18, 0.36, -0.08]);
+      } else if (asset.archetype === "jewelry-tray" || asset.archetype === "gem-pile") {
+        box(primaryName, [0.68, 0.08, 0.48], asset.archetype === "jewelry-tray" ? m.redCloth : m.darkStone, [0, 0.14, 0]);
+        for (let jewel = 0; jewel < 13; jewel += 1) {
+          const angle = angleOffset + jewel * 2.05;
+          mesh(jewel === 0 ? detailName : `${id}-jewel-${jewel}`, () => jewel % 3 === 0 ? new THREE.TorusGeometry(0.045, 0.012, 7, 14) : new THREE.OctahedronGeometry(0.045 + (jewel % 3) * 0.012, 0), jewel % 3 === 0 ? m.gold : jewel % 3 === 1 ? m.rubyGlow : m.cyanGlow, [Math.sin(angle) * (0.09 + (jewel % 4) * 0.06), 0.2 + (jewel % 3) * 0.035, Math.cos(angle) * (0.08 + (jewel % 4) * 0.045)], [Math.PI / 2, angle, 0]);
+        }
+      } else if (asset.archetype === "map-tube") {
+        for (let tube = 0; tube < 5; tube += 1) {
+          const angle = -0.28 + tube * 0.14;
+          mesh(tube === 0 ? primaryName : `${id}-map-tube-${tube}`, () => new THREE.CylinderGeometry(0.065, 0.065, 0.58 - tube * 0.025, 14), m.leather, [-0.22 + tube * 0.11, 0.24 + (tube % 2) * 0.06, 0], [0, 0, Math.PI / 2 + angle]);
+          mesh(`${id}-map-cap-${tube}`, () => new THREE.CylinderGeometry(0.072, 0.072, 0.035, 14), m.bronze, [-0.22 + tube * 0.11 + Math.cos(angle) * 0.28, 0.24 + (tube % 2) * 0.06 + Math.sin(angle) * 0.28, 0], [0, 0, Math.PI / 2 + angle]);
+        }
+        mesh(detailName, () => new THREE.TorusGeometry(0.15, 0.022, 8, 18), m.redCloth, [0, 0.29, 0], [Math.PI / 2, 0, 0]);
+      } else if (asset.archetype === "offering-bowl") {
+        mesh(primaryName, () => new THREE.SphereGeometry(0.3, 24, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), m.gold, [0, 0.34, 0], [Math.PI, 0, 0]);
+        mesh(detailName, () => new THREE.TorusGeometry(0.3, 0.025, 9, 28), m.bronze, [0, 0.35, 0], [Math.PI / 2, 0, 0]);
+        for (let offering = 0; offering < 8; offering += 1) {
+          const angle = (offering / 8) * Math.PI * 2;
+          mesh(`${id}-offering-${offering}`, () => new THREE.SphereGeometry(0.045 + (offering % 2) * 0.012, 10, 8), offering % 3 === 0 ? m.rubyGlow : offering % 3 === 1 ? m.gold : m.emeraldGlow, [Math.sin(angle) * 0.17, 0.38 + (offering % 2) * 0.04, Math.cos(angle) * 0.14]);
+        }
+      } else if (id === "crown-display") {
+        mesh(primaryName, () => new THREE.TorusGeometry(0.2, 0.055, 10, 28), m.gold, [0, 0.46, 0]);
+        for (let point = 0; point < 7; point += 1) {
+          const angle = (point / 7) * Math.PI * 2;
+          mesh(point === 0 ? detailName : `${id}-crown-point-${point}`, () => new THREE.ConeGeometry(0.055, 0.28 + (point % 2) * 0.08, 5), point % 2 ? m.rubyGlow : m.gold, [Math.sin(angle) * 0.19, 0.62 + (point % 2) * 0.04, Math.cos(angle) * 0.19], [Math.cos(angle) * 0.16, angle, -Math.sin(angle) * 0.16]);
+        }
+      } else {
+        segment(primaryName, [0, 0.15, 0], [0, 0.88, 0], 0.055, m.gold, 12);
+        box(`${id}-regalia-mantle`, [0.44, 0.52, 0.08], m.redCloth, [0, 0.58, 0.06], [0.08, 0, 0]);
+        mesh(detailName, () => new THREE.TorusGeometry(0.18, 0.05, 9, 24), m.gold, [0, 0.94, 0]);
+        for (let jewel = 0; jewel < 7; jewel += 1) {
+          const angle = (jewel / 7) * Math.PI * 2;
+          mesh(`${id}-regalia-jewel-${jewel}`, () => new THREE.OctahedronGeometry(0.045, 0), jewel % 2 ? m.rubyGlow : m.cyanGlow, [Math.sin(angle) * 0.17, 0.95, Math.cos(angle) * 0.17]);
+        }
+      }
+    } else if (asset.category === "furniture") {
+      if (asset.archetype === "drawers") {
+        box(primaryName, [0.7, 0.72, 0.44], m.darkWood, [0, 0.42, 0]);
+        for (let drawer = 0; drawer < 4; drawer += 1) {
+          box(drawer === 0 ? detailName : `${id}-drawer-front-${drawer}`, [0.58, 0.13, 0.045], drawer % 2 ? m.wood : m.darkWood, [0, 0.2 + drawer * 0.16, -0.235]);
+          for (const x of [-0.16, 0.16]) mesh(`${id}-drawer-pull-${drawer}-${x}`, () => new THREE.SphereGeometry(0.025, 10, 8), m.bronze, [x, 0.2 + drawer * 0.16, -0.27]);
+        }
+        box(`${id}-drawer-top`, [0.76, 0.08, 0.5], m.wood, [0, 0.82, 0]);
+      } else if (asset.archetype === "wardrobe") {
+        box(primaryName, [0.78, 1.05, 0.5], m.darkWood, [0, 0.58, 0]);
+        for (const x of [-0.2, 0.2]) {
+          box(`${id}-wardrobe-door-${x}`, [0.34, 0.88, 0.04], m.wood, [x, 0.58, -0.27]);
+          box(`${id}-wardrobe-panel-${x}`, [0.25, 0.62, 0.035], m.darkWood, [x, 0.58, -0.3]);
+        }
+        mesh(detailName, () => new THREE.TorusGeometry(0.045, 0.012, 7, 16), m.gold, [0, 0.58, -0.32], [0, 0, 0]);
+        box(`${id}-wardrobe-crown`, [0.88, 0.11, 0.58], m.bronze, [0, 1.14, 0]);
+      } else if (asset.archetype === "torture-rack") {
+        for (const x of [-0.38, 0.38]) box(x < 0 ? primaryName : `${id}-rack-rail`, [0.1, 0.18, 1.02], m.darkWood, [x, 0.15, 0]);
+        for (const z of [-0.46, 0.46]) box(`${id}-rack-crossbeam-${z}`, [0.86, 0.16, 0.1], m.wood, [0, 0.15, z]);
+        box(detailName, [0.64, 0.07, 0.76], m.leather, [0, 0.26, 0]);
+        for (const z of [-0.34, 0.34]) for (const x of [-0.25, 0.25]) mesh(`${id}-restraint-${x}-${z}`, () => new THREE.TorusGeometry(0.07, 0.018, 8, 16), m.metal, [x, 0.34, z], [Math.PI / 2, 0, 0]);
+        mesh(`${id}-rack-crank`, () => new THREE.CylinderGeometry(0.08, 0.08, 0.34, 12), m.bronze, [0.52, 0.22, 0.38], [0, 0, Math.PI / 2]);
+      } else {
+        box(primaryName, [0.5, 0.12, 0.48], m.redCloth, [0, 0.44, 0]);
+        box(`${id}-chair-back`, [0.5, 0.62, 0.12], m.redCloth, [0, 0.72, 0.18], [-0.12, 0, 0]);
+        for (const x of [-0.3, 0.3]) {
+          box(`${id}-chair-arm-${x}`, [0.1, 0.28, 0.5], m.wood, [x, 0.52, 0]);
+          segment(`${id}-chair-leg-front-${x}`, [x, 0.05, -0.16], [x, 0.42, -0.16], 0.04, m.darkWood, 10);
+          segment(`${id}-chair-leg-back-${x}`, [x, 0.05, 0.16], [x, 0.42, 0.16], 0.04, m.darkWood, 10);
+        }
+        box(detailName, [0.42, 0.08, 0.38], m.blueCloth, [0, 0.51, -0.02]);
+        for (let stud = 0; stud < 8; stud += 1) mesh(`${id}-chair-stud-${stud}`, () => new THREE.SphereGeometry(0.024, 10, 8), m.gold, [-0.2 + (stud % 4) * 0.135, 0.64 + Math.floor(stud / 4) * 0.24, 0.11]);
+      }
+    } else if (asset.category === "lighting") {
+      if (asset.archetype === "embers") {
+        mesh(primaryName, () => new THREE.SphereGeometry(0.29, 18, 12), m.black, [0, 0.15, 0], [0, angleOffset, 0], [1.35, 0.45, 1]);
+        for (let coal = 0; coal < 13; coal += 1) {
+          const angle = angleOffset + coal * 2.2;
+          mesh(coal === 0 ? detailName : `${id}-coal-${coal}`, () => new THREE.DodecahedronGeometry(0.055 + (coal % 3) * 0.018, 0), coal % 3 === 0 ? m.emberGlow : coal % 3 === 1 ? m.rust : m.black, [Math.sin(angle) * (0.08 + (coal % 4) * 0.06), 0.14 + (coal % 3) * 0.045, Math.cos(angle) * (0.08 + (coal % 4) * 0.05)], [coal, angle, 0]);
+        }
+        for (let flame = 0; flame < 4; flame += 1) {
+          const angle = (flame / 4) * Math.PI * 2;
+          mesh(`${id}-ember-flame-${flame}`, () => new THREE.ConeGeometry(0.055, 0.2 + flame * 0.025, 8), flame % 2 ? m.sunGlow : m.emberGlow, [Math.sin(angle) * 0.11, 0.32, Math.cos(angle) * 0.11], [0, angle, 0]);
+        }
+      } else {
+        segment(primaryName, [0, 0.12, 0], [0, 0.7, 0], 0.065, m.bronze, 14);
+        mesh(detailName, () => new THREE.SphereGeometry(0.17, 20, 15), m.bone, [0, 0.84, 0], [0, angleOffset, 0], [0.86, 1, 0.82]);
+        for (const x of [-0.065, 0.065]) mesh(`${id}-skull-eye-${x}`, () => new THREE.SphereGeometry(0.034, 10, 8), m.violetGlow, [x, 0.86, -0.14]);
+        box(`${id}-skull-jaw`, [0.16, 0.08, 0.12], m.bone, [0, 0.72, -0.02]);
+        for (let cage = 0; cage < 6; cage += 1) {
+          const angle = (cage / 6) * Math.PI * 2;
+          segment(`${id}-regenerated-cage-${cage}`, [Math.sin(angle) * 0.16, 0.58, Math.cos(angle) * 0.16], [Math.sin(angle) * 0.12, 1.02, Math.cos(angle) * 0.12], 0.016, m.metal, 8);
+        }
+      }
+      group.userData.glow = { color: asset.archetype === "skull" ? 0x9c6cff : 0xff7a3f, intensity: 2.1, distance: 5.2, flicker: asset.archetype === "embers" };
+    } else if (asset.category === "altars") {
+      if (asset.archetype === "hanging-shrine") {
+        for (const x of [-0.38, 0.38]) segment(`${id}-shrine-post-${x}`, [x, 0.08, 0], [x, 0.92, 0], 0.045, m.darkWood, 12);
+        box(primaryName, [0.92, 0.12, 0.22], m.wood, [0, 0.9, 0]);
+        for (let chime = 0; chime < 7; chime += 1) {
+          const x = -0.3 + chime * 0.1;
+          segment(`${id}-chime-string-${chime}`, [x, 0.86, 0], [x, 0.42 - (chime % 3) * 0.06, 0], 0.008, m.linen, 6);
+          mesh(chime === 0 ? detailName : `${id}-wind-chime-${chime}`, () => new THREE.CylinderGeometry(0.025, 0.045, 0.24 + (chime % 3) * 0.06, 12, 1, true), chime % 2 ? m.silver : m.bronze, [x, 0.31 - (chime % 3) * 0.06, 0]);
+        }
+        mesh(`${id}-chime-sail`, () => new THREE.OctahedronGeometry(0.09, 0), m.violetGlow, [0, 0.16, 0]);
+      } else {
+        box(primaryName, [0.74, 0.2, 0.52], m.paleStone, [0, 0.24, 0]);
+        mesh(detailName, () => new THREE.TorusGeometry(0.21, 0.035, 9, 28), m.violetGlow, [0, 0.36, 0], [Math.PI / 2, 0, 0]);
+        for (let ornament = 0; ornament < 8; ornament += 1) {
+          const angle = (ornament / 8) * Math.PI * 2;
+          segment(`${id}-regenerated-ornament-${ornament}`, [Math.sin(angle) * 0.29, 0.18, Math.cos(angle) * 0.2], [Math.sin(angle) * 0.29, 0.58 + (ornament % 2) * 0.12, Math.cos(angle) * 0.2], 0.016, ornament % 2 ? m.silver : m.gold, 8);
+        }
+      }
+    } else if (asset.category === "traps") {
+      box(primaryName, [0.72, 0.09, 0.72], m.metal, [0, 0.12, 0]);
+      mesh(detailName, () => new THREE.TorusGeometry(0.29, 0.035, 9, 26), m.rust, [0, 0.18, 0], [Math.PI / 2, 0, 0]);
+      addReviewedTrapParts(id);
+    } else {
+      mesh(primaryName, () => new THREE.DodecahedronGeometry(0.28, 1), m.stone, [0, 0.36, 0]);
+      mesh(detailName, () => new THREE.TorusGeometry(0.25, 0.03, 9, 26), m.gold, [0, 0.38, 0]);
+    }
+  };
+
+  const addReviewedRefinement = (id: string) => {
+    const category = MODEL_REVIEW_REFINEMENT_CATEGORY.get(id);
+    if (!category) return;
+    const before = group.children.length;
+    const offset = reviewSeed(id, 41) * Math.PI * 2;
+    for (let detail = 0; detail < 6; detail += 1) {
+      const angle = offset + (detail / 6) * Math.PI * 2;
+      const x = Math.sin(angle) * (0.27 + (detail % 2) * 0.07);
+      const z = Math.cos(angle) * (0.24 + (detail % 2) * 0.06);
+      const name = `${id}-refinement-${category}-${detail}`;
+      if (category === "crystals") {
+        mesh(name, () => new THREE.ConeGeometry(0.035 + (detail % 2) * 0.012, 0.2 + (detail % 3) * 0.05, 7), detail % 2 ? m.opalGlow : m.cyanGlow, [x, 0.16 + (detail % 3) * 0.08, z], [Math.cos(angle) * 0.2, angle, -Math.sin(angle) * 0.2]);
+      } else if (category === "gore") {
+        if (detail % 2) segment(name, [x * 0.55, 0.08, z * 0.55], [x, 0.13 + (detail % 3) * 0.05, z], 0.018, m.bone, 8);
+        else mesh(name, () => new THREE.SphereGeometry(0.045 + detail * 0.003, 10, 8), m.freshBlood, [x, 0.07, z], [0, angle, 0], [1.4, 0.35, 0.8]);
+      } else if (category === "lighting") {
+        mesh(name, () => detail % 2 ? new THREE.TorusGeometry(0.055, 0.012, 7, 16) : new THREE.SphereGeometry(0.04, 10, 8), detail % 2 ? m.bronze : m.emberGlow, [x * 0.72, 0.32 + (detail % 3) * 0.14, z * 0.72], [Math.PI / 2, angle, 0]);
+      } else if (category === "pillars") {
+        segment(name, [x * 0.62, 0.16, z * 0.62], [x * 0.62, 0.86, z * 0.62], 0.018 + (detail % 2) * 0.006, detail % 2 ? m.gold : m.paleStone, 8);
+      } else if (category === "traps") {
+        mesh(name, () => detail % 2 ? new THREE.ConeGeometry(0.035, 0.16, 6) : new THREE.CylinderGeometry(0.035, 0.045, 0.06, 10), detail % 2 ? m.silver : m.bronze, [x, 0.14 + (detail % 2) * 0.08, z], [detail % 2 ? 0.3 : 0, angle, 0]);
+      } else if (category === "treasure") {
+        mesh(name, () => detail % 2 ? new THREE.OctahedronGeometry(0.055, 0) : new THREE.CylinderGeometry(0.065, 0.065, 0.018, 16), detail % 3 === 0 ? m.rubyGlow : detail % 3 === 1 ? m.gold : m.cyanGlow, [x, 0.16 + (detail % 3) * 0.04, z], [0, angle, detail % 2 ? 0 : Math.PI / 2]);
+      } else if (category === "altars") {
+        mesh(name, () => detail % 2 ? new THREE.TorusGeometry(0.055, 0.012, 7, 16) : new THREE.OctahedronGeometry(0.05, 0), detail % 2 ? m.gold : m.violetGlow, [x, 0.2 + (detail % 3) * 0.1, z], [Math.PI / 2, angle, 0]);
+      } else if (category === "connectors") {
+        mesh(name, () => new THREE.SphereGeometry(0.038, 10, 8), detail % 2 ? m.bronze : m.metal, [x, 0.2 + detail * 0.12, z * 0.32]);
+      } else {
+        box(name, [0.055, 0.055 + (detail % 2) * 0.04, 0.055], detail % 2 ? m.bronze : m.darkWood, [x, 0.18 + (detail % 3) * 0.15, z], [0, angle, 0]);
+      }
+    }
+    group.userData.reviewDetailCount = group.children.length - before;
+  };
+
+  if (buildReviewedCoreRegeneration(String(feature))) {
+    // The review explicitly requested a clean rebuild for these core models.
+  } else if (feature === "dungeon-entrance") {
     for (const x of [-0.34, 0.34]) {
       box("entrance-pillar", [0.18, 0.9, 0.2], m.darkStone, [x, 0.45, 0.2]);
       box("entrance-foot", [0.25, 0.12, 0.28], m.stone, [x, 0.06, 0.2]);
@@ -5002,11 +5456,21 @@ function createFeatureModel(
     group.userData.glow = { color: 0x7de35f, intensity: 0.9, distance: 2.8 };
   } else if (EXPANSION_MODEL_BY_ID[feature as ExpansionProceduralModelId]) {
     const expansionFeature = feature as ExpansionProceduralModelId;
-    buildExpansionModel(expansionFeature);
-    if (EXPANSION_MODEL_BY_ID[expansionFeature].category !== "traps") {
-      addExpansionSemanticDetails(expansionFeature);
+    if (MODEL_REVIEW_REGENERATED_IDS.has(expansionFeature)) {
+      buildReviewedExpansionRegeneration(expansionFeature);
+    } else {
+      buildExpansionModel(expansionFeature);
+      if (EXPANSION_MODEL_BY_ID[expansionFeature].category !== "traps") {
+        addExpansionSemanticDetails(expansionFeature);
+      }
     }
   }
+
+  const reviewId = String(feature);
+  if (MODEL_REVIEW_REFINED_IDS.has(reviewId)) addReviewedRefinement(reviewId);
+  group.userData.reviewRefined = MODEL_REVIEW_REFINED_IDS.has(reviewId);
+  group.userData.reviewRegenerated = MODEL_REVIEW_REGENERATED_IDS.has(reviewId);
+  group.userData.reviewRevision = APPLIED_MODEL_REVIEW_SOURCE;
 
   const quality = FEATURE_MODEL_QUALITY[feature];
   const missingParts = quality.requiredParts.filter(
@@ -5051,11 +5515,13 @@ export function auditProceduralModelLibrary() {
       );
       root.add(model);
       let meshCount = 0;
+      let vertexCount = 0;
       const materialColors = new Set<number>();
       const geometryParts: string[] = [];
       model.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return;
         meshCount += 1;
+        vertexCount += object.geometry.getAttribute("position")?.count ?? 0;
         object.geometry.computeBoundingBox();
         const geometrySize = object.geometry.boundingBox?.getSize(new THREE.Vector3());
         const rounded = (value: number) => Math.round(value * 1000) / 1000;
@@ -5088,8 +5554,13 @@ export function auditProceduralModelLibrary() {
         readableAs: FEATURE_MODEL_QUALITY[modelId].readableAs,
         requiredParts: [...FEATURE_MODEL_QUALITY[modelId].requiredParts],
         meshCount,
+        vertexCount,
         distinctMaterialColors: materialColors.size,
         geometrySignature: geometryParts.sort().join("|"),
+        reviewRefined: model.userData.reviewRefined === true,
+        reviewRegenerated: model.userData.reviewRegenerated === true,
+        reviewDetailCount: Number(model.userData.reviewDetailCount ?? 0),
+        reviewRevision: String(model.userData.reviewRevision ?? ""),
       };
     },
   );
@@ -5100,18 +5571,151 @@ export function auditProceduralModelLibrary() {
 }
 
 export function auditFeatureModelAssignments() {
-  return (Object.keys(FEATURE_MODEL_QUALITY) as ProceduralModelId[]).map((id) => {
-    const exactModel = runtimeModelSpec(String(id));
-    const expansion = EXPANSION_MODEL_BY_ID[id as ExpansionProceduralModelId];
-    return {
-      id: String(id),
-      renderer: exactModel ? ("external" as const) : ("procedural" as const),
-      modelName: exactModel?.sourceAssetLabel ?? FEATURE_MODEL_QUALITY[id].readableAs,
-      readableAs: FEATURE_MODEL_QUALITY[id].readableAs,
-      category: expansion?.category ?? "core",
-      archetype: expansion?.archetype ?? "bespoke-core",
-    };
+  return (Object.keys(FEATURE_MODEL_QUALITY) as ProceduralModelId[])
+    .filter((id) => !MODEL_REVIEW_DELETED_IDS.has(String(id)))
+    .map((id) => {
+      const renderer = featureModelSource(String(id));
+      const exactModel =
+        renderer === "external" ? runtimeModelSpec(String(id)) : undefined;
+      const expansion = EXPANSION_MODEL_BY_ID[id as ExpansionProceduralModelId];
+      return {
+        id: String(id),
+        renderer,
+        modelName:
+          exactModel?.sourceAssetLabel ?? FEATURE_MODEL_QUALITY[id].readableAs,
+        readableAs: FEATURE_MODEL_QUALITY[id].readableAs,
+        category: expansion?.category ?? "core",
+        archetype: expansion?.archetype ?? "bespoke-core",
+      };
+    });
+}
+
+export async function renderModelPreviewDataUrl(
+  feature: string,
+  biome: BiomeId = "stone",
+  rotationDegrees = 0,
+): Promise<string> {
+  const runtime =
+    featureModelSource(feature) === "external"
+      ? runtimeModelSpec(feature)
+      : undefined;
+  if (runtime) {
+    await Promise.all(
+      runtime.parts.map((part) => {
+        const loaded = requestRuntimeAsset(part);
+        if (loaded) return Promise.resolve(loaded);
+        const pending = runtimeAssetLoads.get(part.url);
+        if (!pending) {
+          return Promise.reject(
+            new Error(`Unable to start preview asset load for ${part.url}`),
+          );
+        }
+        return pending;
+      }),
+    );
+  }
+
+  const width = 360;
+  const height = 240;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    preserveDrawingBuffer: true,
+    powerPreference: "low-power",
   });
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x081117);
+  const camera = new THREE.PerspectiveCamera(34, width / height, 0.01, 120);
+  const hemisphere = new THREE.HemisphereLight(0xdaf6ff, 0x17232a, 2.45);
+  const key = new THREE.DirectionalLight(0xfff2d5, 4.2);
+  key.position.set(-3.5, 6.5, 4.5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(512, 512);
+  const fill = new THREE.DirectionalLight(0x65d9ff, 2.1);
+  fill.position.set(4.5, 3.5, -3.5);
+  scene.add(hemisphere, key, fill);
+
+  const context: FeatureBuildContext = {
+    materials: createFeatureMaterials(),
+    geometries: new Map<string, THREE.BufferGeometry>(),
+    animations: [],
+    lightCount: 0,
+    allowExternal: true,
+  };
+  const appearance: TileFeatureConfig = {
+    biome,
+    hue: 0,
+    saturation: 100,
+    rotation: 0,
+    variation: 12,
+    variant: placementVariant(feature, 0),
+    modelSource: featureModelSource(feature),
+  };
+  const model = createFeatureModel(
+    feature as NonNullable<Tile["feature"]> | LightFeature,
+    context,
+    0,
+    appearance,
+    biome,
+  );
+  model.rotation.y += THREE.MathUtils.degToRad(rotationDegrees) - 0.58;
+  scene.add(model);
+  model.updateMatrixWorld(true);
+  let bounds = new THREE.Box3().setFromObject(model);
+  if (bounds.isEmpty()) {
+    renderer.dispose();
+    renderer.forceContextLoss();
+    throw new Error(`Model ${feature} produced an empty preview`);
+  }
+  const center = bounds.getCenter(new THREE.Vector3());
+  model.position.x -= center.x;
+  model.position.z -= center.z;
+  model.position.y -= bounds.min.y;
+  model.updateMatrixWorld(true);
+  bounds = new THREE.Box3().setFromObject(model);
+  const size = bounds.getSize(new THREE.Vector3());
+  const radius = Math.max(size.x, size.y, size.z, 0.55);
+
+  const groundMaterial = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(BIOME_TINT[biome]).multiplyScalar(0.32),
+    roughness: 0.92,
+    metalness: 0,
+  });
+  const groundGeometry = new THREE.CircleGeometry(radius * 1.28, 48);
+  const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.025;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  camera.position.set(radius * 1.55, radius * 1.18, radius * 1.85);
+  camera.lookAt(0, Math.max(0.18, size.y * 0.42), 0);
+  renderer.render(scene, camera);
+  const result = canvas.toDataURL("image/webp", 0.88);
+
+  scene.remove(model, ground);
+  model.userData.ownedMaterials = Object.values(context.materials);
+  model.userData.ownedGeometries = [...context.geometries.values()];
+  disposeObjectTree(model);
+  groundGeometry.dispose();
+  groundMaterial.dispose();
+  key.shadow.map?.dispose();
+  renderer.renderLists.dispose();
+  renderer.dispose();
+  renderer.forceContextLoss();
+  return result;
 }
 
 function applyFeatureVariation(

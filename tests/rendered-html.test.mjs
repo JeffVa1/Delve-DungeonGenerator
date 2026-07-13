@@ -16,6 +16,17 @@ async function render() {
   });
 }
 
+async function renderModelBrowser() {
+  const html = await readFile(
+    new URL("../.next/server/app/model-browser.html", import.meta.url),
+    "utf8",
+  );
+  return new Response(html, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
 test("server-renders the MYTHGRID 3D editor shell", async () => {
   const response = await render();
   assert.equal(response.status, 200);
@@ -39,6 +50,24 @@ test("server-renders the MYTHGRID 3D editor shell", async () => {
     html,
     /property="og:image" content="https?:\/\/[^\"]+\/og\.png"/,
   );
+});
+
+test("server-renders the complete model review browser", async () => {
+  const response = await renderModelBrowser();
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<title>3D Model Browser[^<]*MYTHGRID<\/title>/i);
+  assert.match(html, />3D model browser</);
+  assert.equal((html.match(/>Save review file</g) ?? []).length, 2);
+  assert.match(html, /Increase geometry complexity and quality/);
+  assert.match(html, /Regenerate from scratch/);
+  assert.match(html, /Any biome/);
+  assert.match(html, /model-review-categories/);
+  assert.match(html, />Previous</);
+  assert.match(html, />Next</);
+  assert.match(html, />274<\/strong><span>models<\/span>/);
+  assert.match(html, /Page <strong>1<\/strong> of <strong>28<\/strong>/);
+  assert.equal((html.match(/preview left 15 degrees/g) ?? []).length, 10);
 });
 
 test("ships the renderer, editing workflows, and generated art", async () => {
@@ -112,7 +141,7 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(viewport, /state\.floorAtlas/);
   assert.match(viewport, /tile\.floorStyle/);
   assert.match(viewport, /FEATURE_MODEL_STANDARD/);
-  assert.match(viewport, /version:\s*3/);
+  assert.match(viewport, /version:\s*4/);
   assert.match(viewport, /pending\.userData\.modelPending = true/);
   assert.match(viewport, /requestRuntimeAsset\(part, rebuildWhenComplete\)/);
   assert.match(
@@ -204,6 +233,9 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(page, /rotatedFootprint/);
   assert.match(dungeonModel, /patchFeatureId !== featureId/);
   assert.match(page, /3D view PNG/);
+  assert.doesNotMatch(page, /Review 3D models|\/model-browser/);
+  assert.match(viewport, /renderModelPreviewDataUrl/);
+  assert.match(viewport, /degToRad\(rotationDegrees\) - 0\.58/);
   assert.match(page, /Top-down SVG/);
   assert.match(page, /3D level OBJ/);
   assert.match(page, /"selection", "room", "level", "dungeon"/);
@@ -275,6 +307,176 @@ test("ships the renderer, editing workflows, and generated art", async () => {
   assert.match(dungeonModel, /export function createTemplateDungeon/);
   assert.match(editorCatalog, /BIOME_ART_BY_ID/);
   assert.match(editorCatalog, /satisfies Record<BiomeId/);
+});
+
+test("applies every saved model review decision and preserves new selections", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const server = await createServer({
+    configFile: false,
+    root,
+    plugins: [react()],
+    resolve: { alias: { "@": root } },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+
+  try {
+    const [review, policy, expansion] = await Promise.all([
+      server.ssrLoadModule("/lib/model-review.ts"),
+      server.ssrLoadModule("/lib/applied-model-review.ts"),
+      server.ssrLoadModule("/lib/asset-expansion.ts"),
+    ]);
+    const savedReview = JSON.parse(
+      await readFile(
+        new URL("../mythgrid-model-review-2026-07-13.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const catalog = review.MODEL_REVIEW_CATALOG;
+    assert.equal(savedReview.schemaVersion, 1);
+    assert.equal(savedReview.kind, "mythgrid-model-review");
+    assert.equal(savedReview.modelCount, 282);
+    assert.equal(savedReview.models.length, 282);
+    assert.equal(catalog.length, 274);
+    assert.equal(new Set(catalog.map((model) => model.key)).size, catalog.length);
+    assert.ok(catalog.every((model) => ["external", "procedural"].includes(model.renderer)));
+    assert.ok(catalog.some((model) => model.kind === "structure"));
+    assert.ok(catalog.some((model) => model.kind === "connector"));
+
+    const sorted = (values) => [...values].sort();
+    const refinedFromFile = savedReview.models
+      .filter((model) => model.increaseGeometryComplexity)
+      .map((model) => model.id);
+    const regeneratedFromFile = savedReview.models
+      .filter((model) => model.regenerateFromScratch)
+      .map((model) => model.id);
+    const deletedFromFile = savedReview.models
+      .filter((model) => model.delete)
+      .map((model) => model.id);
+    const renamesFromFile = Object.fromEntries(
+      savedReview.models
+        .filter((model) => model.rename.enabled)
+        .map((model) => [model.id, model.rename.value]),
+    );
+    assert.deepEqual(sorted(policy.MODEL_REVIEW_REFINED_IDS), sorted(refinedFromFile));
+    assert.deepEqual(
+      sorted(policy.MODEL_REVIEW_REGENERATED_IDS),
+      sorted(regeneratedFromFile),
+    );
+    assert.deepEqual(sorted(policy.MODEL_REVIEW_DELETED_IDS), sorted(deletedFromFile));
+    assert.deepEqual(policy.MODEL_REVIEW_RENAMES, renamesFromFile);
+    assert.equal(refinedFromFile.length, 147);
+    assert.equal(regeneratedFromFile.length, 55);
+    assert.equal(deletedFromFile.length, 8);
+    assert.equal(Object.keys(renamesFromFile).length, 1);
+    assert.ok(savedReview.models.every((model) => model.biome === "any"));
+    const reviewedCategoryById = new Map([
+      ...catalog.map((model) => [model.id, model.category]),
+      ...expansion.EXPANSION_OBJECT_ASSETS.map((model) => [model.id, model.category]),
+      ...expansion.EXPANSION_LIGHT_ASSETS.map((model) => [model.id, "lighting"]),
+    ]);
+    assert.ok(
+      savedReview.models.every(
+        (model) => reviewedCategoryById.get(model.id) === model.category,
+      ),
+      "the saved review requested no category changes",
+    );
+    for (const id of refinedFromFile) {
+      assert.equal(
+        policy.MODEL_REVIEW_REFINEMENT_CATEGORY.get(id),
+        reviewedCategoryById.get(id),
+        `${id} must use the reviewed detail family`,
+      );
+    }
+
+    const activeIds = new Set(catalog.map((model) => model.id));
+    for (const deletedId of deletedFromFile) {
+      assert.equal(activeIds.has(deletedId), false, `${deletedId} must be retired from review`);
+    }
+    assert.deepEqual(
+      sorted(activeIds),
+      sorted(savedReview.models.filter((model) => !model.delete).map((model) => model.id)),
+    );
+    const bags = catalog.find((model) => model.id === "confiscated-adventurer-packs");
+    assert.equal(bags?.label, "Bags");
+    assert.equal(bags?.category, "treasure");
+    assert.equal(bags?.key, "object:confiscated-adventurer-packs");
+    assert.equal(
+      expansion.EXPANSION_OBJECT_ASSETS.find(
+        (model) => model.id === "confiscated-adventurer-packs",
+      )?.label,
+      "Bags",
+    );
+    const savedById = new Map(savedReview.models.map((model) => [model.id, model]));
+    for (const model of catalog) {
+      const saved = savedById.get(model.id);
+      assert.ok(saved, `${model.id} must be traceable to the saved review`);
+      assert.equal(
+        model.label,
+        renamesFromFile[model.id] ?? saved.originalName,
+        `${model.id} must preserve its reviewed label`,
+      );
+    }
+    assert.equal(
+      new Set([
+        ...refinedFromFile,
+        ...regeneratedFromFile,
+        ...deletedFromFile,
+        ...Object.keys(renamesFromFile),
+      ]).size,
+      159,
+    );
+    for (const id of ["campfire", "open-pit", "coin-pile", "pirate-coffer", "treasure"]) {
+      assert.equal(
+        catalog.find((model) => model.id === id)?.renderer,
+        "procedural",
+        `${id} should use its reviewed procedural geometry`,
+      );
+    }
+
+    const selections = review.createDefaultModelReviewSelections(catalog);
+    const first = catalog[0];
+    selections[first.key] = {
+      ...selections[first.key],
+      rename: { enabled: true, value: "Reviewed model" },
+      increaseGeometryComplexity: true,
+      regenerateFromScratch: true,
+      delete: true,
+      biome: "crystal",
+      category: "new-review-category",
+    };
+    const file = review.createModelReviewFile(
+      catalog,
+      selections,
+      "2026-07-12T12:00:00.000Z",
+    );
+    assert.equal(file.schemaVersion, 1);
+    assert.equal(file.kind, "mythgrid-model-review");
+    assert.equal(file.modelCount, catalog.length);
+    assert.equal(file.models.length, catalog.length);
+    assert.equal(file.generatedAt, "2026-07-12T12:00:00.000Z");
+    assert.deepEqual(
+      {
+        rename: file.models[0].rename,
+        refine: file.models[0].increaseGeometryComplexity,
+        regenerate: file.models[0].regenerateFromScratch,
+        delete: file.models[0].delete,
+        biome: file.models[0].biome,
+        category: file.models[0].category,
+      },
+      {
+        rename: { enabled: true, value: "Reviewed model" },
+        refine: true,
+        regenerate: true,
+        delete: true,
+        biome: "crystal",
+        category: "new-review-category",
+      },
+    );
+    assert.ok(file.categories.includes("new-review-category"));
+  } finally {
+    await server.close();
+  }
 });
 
 test("blank and template starters satisfy the dungeon project contract", async () => {
@@ -523,6 +725,63 @@ test("multi-tile features rotate, reject invalid footprints, and clear as one ob
       null,
       "a move must be rejected when the destination footprint leaves the grid",
     );
+
+    const retiredAppearance = {
+      biome: "stone",
+      hue: 0,
+      saturation: 100,
+      rotation: 0,
+      variation: 20,
+      variant: 7,
+      modelSource: "procedural",
+    };
+    const retiredObject = dungeon.placeFeatureFootprint(
+      floor,
+      0,
+      "crushing-ceiling",
+      0,
+      "feature",
+      {
+        feature: "crushing-ceiling",
+        featureConfig: retiredAppearance,
+      },
+    );
+    assert.ok(retiredObject, "a retired 2x2 object from an older save must still load");
+    const movedRetiredObject = dungeon.moveFeatureFootprint(
+      retiredObject,
+      0,
+      6,
+      "feature",
+      0,
+    );
+    assert.ok(movedRetiredObject);
+    assert.equal(movedRetiredObject.tiles[6].feature, "crushing-ceiling");
+    assert.equal(movedRetiredObject.tiles[6].featureConfig.variant, 7);
+    assert.equal(movedRetiredObject.tiles[11].featureAnchor, 6);
+
+    const retiredLight = dungeon.placeFeatureFootprint(
+      floor,
+      0,
+      "bone-chandelier",
+      0,
+      "light",
+      {
+        lightFixture: "bone-chandelier",
+        lightFeatureConfig: retiredAppearance,
+      },
+    );
+    assert.ok(retiredLight, "a retired light fixture from an older save must still load");
+    const movedRetiredLight = dungeon.moveFeatureFootprint(
+      retiredLight,
+      0,
+      6,
+      "light",
+      0,
+    );
+    assert.ok(movedRetiredLight);
+    assert.equal(movedRetiredLight.tiles[6].lightFixture, "bone-chandelier");
+    assert.equal(movedRetiredLight.tiles[6].lightFeatureConfig.variant, 7);
+    assert.equal(movedRetiredLight.tiles[11].lightAnchor, 6);
   } finally {
     await server.close();
   }
@@ -634,8 +893,12 @@ test("external models are exact, exclusive, and resolve to checked-in CC0 assets
   });
 
   try {
-    const catalog = await server.ssrLoadModule("/lib/editor-catalog.ts");
-    const models = await server.ssrLoadModule("/lib/model-catalog.ts");
+    const [catalog, models, expansion, policy] = await Promise.all([
+      server.ssrLoadModule("/lib/editor-catalog.ts"),
+      server.ssrLoadModule("/lib/model-catalog.ts"),
+      server.ssrLoadModule("/lib/asset-expansion.ts"),
+      server.ssrLoadModule("/lib/applied-model-review.ts"),
+    ]);
     const viewport = await server.ssrLoadModule(
       "/components/DungeonViewport3D.tsx",
     );
@@ -677,14 +940,15 @@ test("external models are exact, exclusive, and resolve to checked-in CC0 assets
         kind: "feature",
         rotation: 0,
       }).modelSource,
-      "external",
-      "an exact downloaded model source should also be pinned in the descriptor",
+      "procedural",
+      "a reviewed external model should pin its improved procedural renderer",
     );
     assert.equal(viewport.normalizePlacementRotation(22), 15);
     assert.equal(viewport.normalizePlacementRotation(359), 0);
     assert.equal(viewport.normalizePlacementRotation(-15), 345);
     const validIds = new Set([
       ...catalog.FEATURE_DEFINITIONS.map((feature) => String(feature.id)),
+      ...expansion.EXPANSION_MODEL_ASSETS.map((feature) => String(feature.id)),
       "door",
       "stairs-up",
       "stairs-down",
@@ -701,10 +965,13 @@ test("external models are exact, exclusive, and resolve to checked-in CC0 assets
     assert.equal(new Set(ids).size, ids.length);
     for (const id of ids) {
       assert.ok(validIds.has(id), `${id} should be a real catalog object`);
+      const reviewedProcedural =
+        policy.MODEL_REVIEW_REFINED_IDS.has(id) ||
+        policy.MODEL_REVIEW_REGENERATED_IDS.has(id);
       assert.equal(
         viewport.featureModelSource(id),
-        "external",
-        `${id} must use its exact model before both preview and placement`,
+        reviewedProcedural ? "procedural" : "external",
+        `${id} must use its reviewed renderer before both preview and placement`,
       );
       const spec = models.runtimeModelSpec(id);
       assert.ok(spec.parts.length > 0, `${id} should resolve to at least one model part`);
@@ -799,8 +1066,8 @@ test("every procedural model satisfies the semantic quality contract", async () 
       .sort((left, right) => left.join().localeCompare(right.join()));
     assert.deepEqual(
       sharedGeometry,
-      [["gold-ingot-stack", "silver-ingot-stack"]],
-      "only an explicit color/material variation may share authored geometry",
+      [],
+      "every reviewed procedural model should retain a distinct authored silhouette",
     );
     for (const model of models) {
       assert.ok(
@@ -814,6 +1081,33 @@ test("every procedural model satisfies the semantic quality contract", async () 
       assert.ok(model.readableAs.length > 4, `${model.id} should declare its silhouette`);
     }
     const proceduralById = new Map(models.map((model) => [model.id, model]));
+
+    const policy = await server.ssrLoadModule("/lib/applied-model-review.ts");
+    for (const id of policy.MODEL_REVIEW_REFINED_IDS) {
+      const reviewed = proceduralById.get(id);
+      assert.ok(reviewed, `${id} should remain available to the renderer audit`);
+      assert.equal(reviewed.reviewRefined, true, `${id} should apply its refinement pass`);
+      assert.ok(
+        reviewed.reviewDetailCount >= 6,
+        `${id} should add at least six modeled quality details`,
+      );
+      assert.ok(reviewed.vertexCount > 0, `${id} should contain measurable geometry`);
+      assert.equal(reviewed.reviewRevision, policy.APPLIED_MODEL_REVIEW_SOURCE);
+    }
+    for (const id of policy.MODEL_REVIEW_REGENERATED_IDS) {
+      const reviewed = proceduralById.get(id);
+      assert.ok(reviewed, `${id} should remain available to the renderer audit`);
+      assert.equal(
+        reviewed.reviewRegenerated,
+        true,
+        `${id} should use its clean rebuild path`,
+      );
+      assert.ok(
+        reviewed.geometrySignature.includes(`${id}-review-`),
+        `${id} should contain model-specific regenerated geometry`,
+      );
+      assert.equal(reviewed.reviewRevision, policy.APPLIED_MODEL_REVIEW_SOURCE);
+    }
 
     const catalog = await server.ssrLoadModule("/lib/editor-catalog.ts");
     const assignments = viewport.auditFeatureModelAssignments();
@@ -919,7 +1213,7 @@ test("ships the complete 275-asset expansion with generated surface artwork", as
     assert.equal(expansion.EXPANSION_SURFACE_ASSETS.length, 50);
     assert.equal(
       catalog.FEATURE_DEFINITIONS.filter((asset) => asset.collection === "expansion").length,
-      225,
+      217,
     );
     assert.equal(
       catalog.SURFACE_STYLES.filter((style) => style.atlas === "expansion").length,
